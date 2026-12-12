@@ -46,6 +46,7 @@ import (
 //	option experimental client-server true
 //	option cache-warming true
 //	option cache-warming-interval 240
+//	option allow-host crush.lan
 //
 // Boolean shortcuts: for boolean fields, omitting the value sets it to true.
 func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -286,6 +287,7 @@ var optionSpecs = map[string]optionSpec{
 	"skill-path":          {jsonKey: "skills_paths", kind: optList},
 	"global-skill-path":   {jsonKey: "global_skills_paths", kind: optList},
 	"disable-skill":       {jsonKey: "disabled_skills", kind: optList},
+	"allow-host":          {jsonKey: "allowed_hosts", kind: optList},
 }
 
 // uiBoolKeys maps boolean "option ui" keys to their options.tui JSON keys.
