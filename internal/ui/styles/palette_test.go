@@ -9,6 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSelectedRowHintsMatchRowText(t *testing.T) {
+	t.Parallel()
+	for _, name := range BuiltinThemeNames() {
+		s, err := LoadTheme(name)
+		require.NoError(t, err)
+		row := colorToHex(s.Dialog.SelectedItem.GetForeground())
+		require.Equal(t, row, colorToHex(s.Dialog.ListItem.InfoFocused.GetForeground()), name)
+		require.Equal(t, row, colorToHex(s.Dialog.Sessions.InfoFocused.GetForeground()), name)
+	}
+}
+
 func TestPaletteFromOpts_RoundTrip(t *testing.T) {
 	t.Parallel()
 	opts := charmtoneOpts()
@@ -24,6 +35,19 @@ func TestPaletteFromOpts_RoundTrip(t *testing.T) {
 	require.Equal(t, colorToHex(opts.secondary), colorToHex(recovered.secondary))
 	require.Equal(t, colorToHex(opts.bgBase), colorToHex(recovered.bgBase))
 	require.Equal(t, colorToHex(opts.fgBase), colorToHex(recovered.fgBase))
+}
+
+func TestPalette_DestructiveSubtle(t *testing.T) {
+	setTestThemeDirs(t, []string{t.TempDir()})
+	p := Palette{DestructiveSubtle: "#112233"}
+
+	// The token should survive a palette round trip like every other color.
+	recovered := PaletteFromOpts(p.ToQuickStyleOpts(charmtoneOpts()))
+	require.Equal(t, "#112233", recovered.DestructiveSubtle)
+
+	s, err := LoadPaletteTheme("gruvbox-dark", p)
+	require.NoError(t, err)
+	require.Equal(t, "#112233", colorToHex(s.Status.ModeBannerSysadmin.GetBackground()))
 }
 
 func TestPaletteFromOpts_GruvboxDark(t *testing.T) {

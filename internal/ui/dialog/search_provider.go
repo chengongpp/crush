@@ -10,7 +10,6 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/list"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/sahilm/fuzzy"
 )
 
 const (
@@ -53,20 +52,12 @@ type SearchProvider struct {
 
 // SearchProviderItem represents a search provider list item.
 type SearchProviderItem struct {
-	*list.Versioned
+	pickerRow
+
 	name      string
 	title     string
 	isCurrent bool
 	t         *styles.Styles
-	m         fuzzy.Match
-	cache     map[int]string
-	focused   bool
-}
-
-// Finished implements list.Item. Search provider items are render-stable
-// outside of explicit SetFocused / SetMatch.
-func (s *SearchProviderItem) Finished() bool {
-	return true
 }
 
 var (
@@ -180,27 +171,9 @@ func (s *SearchProvider) Cursor() *tea.Cursor {
 // Draw implements [Dialog].
 func (s *SearchProvider) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	t := s.com.Styles
-	width := max(0, min(searchProviderDialogMaxWidth, area.Dx()-t.Dialog.View.GetHorizontalBorderSize()))
-	innerWidth := width - t.Dialog.View.GetHorizontalFrameSize()
-
-	s.input.SetWidth(dialogInputTextWidth(t, s.input, innerWidth))
-
-	// Size the dialog to fit the list content, clamped to min/max bounds.
-	listTotalHeight := s.list.TotalHeight()
-	heightOffset := t.Dialog.Title.GetVerticalFrameSize() + titleContentHeight +
-		t.Dialog.InputPrompt.GetVerticalFrameSize() + inputContentHeight +
-		t.Dialog.HelpView.GetVerticalFrameSize() +
-		t.Dialog.View.GetVerticalFrameSize()
-	desiredHeight := heightOffset + listTotalHeight
-	maxAvailable := area.Dy() - t.Dialog.View.GetVerticalBorderSize()
-	height := max(searchProviderDialogMinHeight, min(searchProviderDialogMaxHeight, desiredHeight, maxAvailable))
-
-	listHeight, listTotalHeight, _ := sizeDialogList(t, s.list, innerWidth, height)
-
-	rc := NewRenderContext(t, width)
-	rc.Title = "Select Search Provider"
-	inputView := t.Dialog.InputPrompt.Render(s.input.View())
-	rc.AddPart(inputView)
+	f := newPickerFrame(t, area, searchProviderDialogMaxWidth, searchProviderDialogMaxHeight, &s.input, &s.help, s)
+	f.Title = "Select Search Provider"
+	f.addInput()
 
 	visibleCount := len(s.list.FilteredItems())
 	if s.list.Height() >= visibleCount {
@@ -208,14 +181,9 @@ func (s *SearchProvider) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	} else {
 		s.list.ScrollToSelected()
 	}
+	f.addList(s.list, visibleCount == 0, emptyNoMatches, nil)
 
-	listView := t.Dialog.List.Height(s.list.Height()).Render(s.list.Render())
-	listView = joinScrollbar(t, listView, listHeight, listTotalHeight, listHeight, s.list.Offset())
-	rc.AddPart(listView)
-	rc.Help = renderDialogHelp(t, &s.help, s, innerWidth)
-
-	view := rc.Render()
-
+	view := f.Render()
 	cur := s.Cursor()
 	DrawCenterCursor(scr, area, view, cur)
 	return cur
@@ -263,7 +231,7 @@ func (s *SearchProvider) setSearchProviderItems() error {
 			title = name
 		}
 		item := &SearchProviderItem{
-			Versioned: list.NewVersioned(),
+			pickerRow: newPickerRow(),
 			name:      name,
 			title:     title,
 			isCurrent: name == current,
@@ -291,41 +259,11 @@ func (s *SearchProviderItem) ID() string {
 	return s.name
 }
 
-// SetFocused sets the focus state of the search provider item.
-func (s *SearchProviderItem) SetFocused(focused bool) {
-	if s.focused == focused {
-		return
-	}
-	s.cache = nil
-	s.focused = focused
-	if s.Versioned != nil {
-		s.Bump()
-	}
-}
-
-// SetMatch sets the fuzzy match for the search provider item.
-func (s *SearchProviderItem) SetMatch(m fuzzy.Match) {
-	if sameFuzzyMatch(s.m, m) {
-		return
-	}
-	s.cache = nil
-	s.m = m
-	if s.Versioned != nil {
-		s.Bump()
-	}
-}
-
 // Render returns the string representation of the search provider item.
 func (s *SearchProviderItem) Render(width int) string {
 	info := ""
 	if s.isCurrent {
 		info = "current"
 	}
-	styles := ListItemStyles{
-		ItemBlurred:     s.t.Dialog.NormalItem,
-		ItemFocused:     s.t.Dialog.SelectedItem,
-		InfoTextBlurred: s.t.Dialog.ListItem.InfoBlurred,
-		InfoTextFocused: s.t.Dialog.ListItem.InfoFocused,
-	}
-	return renderItem(styles, s.title, info, s.focused, width, s.cache, &s.m)
+	return s.render(defaultListItemStyles(s.t), s.title, info, width)
 }

@@ -57,3 +57,4 @@ completions/crush.*sh
 claude-code/
 docs/*.md
 /docs-site
+/crush-dsh

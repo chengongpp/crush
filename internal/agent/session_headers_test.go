@@ -3,40 +3,29 @@ package agent
 import (
 	"testing"
 
-	"charm.land/catwalk/v3/pkg/catwalk"
 	"github.com/charmbracelet/crush/internal/session"
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSessionHeaders(t *testing.T) {
-	t.Parallel()
+	hash := session.HashID("session-1")
 
-	const sessionID = "0199c0a5-1111-7000-8000-000000000000"
-	hash := session.HashID(sessionID)
+	t.Run("defaults only when the provider names no header", func(t *testing.T) {
+		require.Equal(t, map[string]string{
+			"x-session-id":       hash,
+			"x-session-affinity": hash,
+		}, sessionHeaders("session-1", ""))
+	})
 
-	tests := []struct {
-		name       string
-		providerID string
-		opencode   bool
-	}{
-		{"opencode go", string(catwalk.InferenceProviderOpenCodeGo), true},
-		{"opencode zen", string(catwalk.InferenceProviderOpenCodeZen), true},
-		{"anthropic", string(catwalk.InferenceProviderAnthropic), false},
-		{"openai", string(catwalk.InferenceProviderOpenAI), false},
-		{"custom provider", "my-custom-provider", false},
-	}
+	t.Run("the provider's header is added beside the defaults", func(t *testing.T) {
+		require.Equal(t, map[string]string{
+			"x-session-id":         hash,
+			"x-session-affinity":   hash,
+			"x-litellm-session-id": hash,
+		}, sessionHeaders("session-1", "x-litellm-session-id"))
+	})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			headers := sessionHeaders(sessionID, tt.providerID)
-			assert.Equal(t, hash, headers["x-session-id"])
-			assert.Equal(t, hash, headers["x-session-affinity"])
-			if tt.opencode {
-				assert.Equal(t, hash, headers["x-opencode-session"])
-			} else {
-				assert.NotContains(t, headers, "x-opencode-session")
-			}
-		})
-	}
+	t.Run("naming a default header changes nothing", func(t *testing.T) {
+		require.Len(t, sessionHeaders("session-1", "x-session-id"), 2)
+	})
 }
