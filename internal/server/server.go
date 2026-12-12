@@ -118,6 +118,9 @@ type Server struct {
 	// Addr can be a TCP address, a Unix socket path, or a Windows named pipe.
 	Addr    string
 	network string
+	// allowedHosts are extra Host header names accepted over TCP, from
+	// options.allowed_hosts and [Server.AllowHosts].
+	allowedHosts []string
 
 	h  *http.Server
 	ln net.Listener
@@ -134,6 +137,17 @@ type Server struct {
 	selfShutdown        sync.Once
 	selfShutdownStarted atomic.Bool
 	selfShutdownDone    chan struct{}
+}
+
+// AllowHosts adds Host header values the server accepts over TCP, on top of
+// localhost, IP literals, and the address it listens on. Blank entries are
+// ignored. Each entry may carry a port, which is ignored.
+func (s *Server) AllowHosts(hosts ...string) {
+	for _, host := range hosts {
+		if host = strings.TrimSpace(host); host != "" {
+			s.allowedHosts = append(s.allowedHosts, host)
+		}
+	}
 }
 
 // SetLogger sets the logger for the server.
@@ -180,6 +194,11 @@ func NewServer(cfg *config.ConfigStore, network, address string) *Server {
 	s.Addr = address
 	s.network = network
 	s.selfShutdownDone = make(chan struct{})
+	if cfg != nil {
+		if c := cfg.Config(); c != nil && c.Options != nil {
+			s.AllowHosts(c.Options.AllowedHosts...)
+		}
+	}
 
 	// The backend is created with a shutdown callback that triggers
 	// a graceful server shutdown (e.g. when the last workspace is

@@ -28,7 +28,7 @@ func (s *Server) crossOriginHandler(next http.Handler) http.Handler {
 		if !s.isAllowedHost(r.Host) {
 			s.logError(r, "Rejected request with an unrecognized Host header", "host", r.Host)
 			jsonError(w, http.StatusForbidden,
-				"host not allowed: connect via localhost, an IP address, or the host the server listens on")
+				"host not allowed: connect via localhost, an IP address, the host the server listens on, or a host listed in options.allowed_hosts")
 			return
 		}
 		if isCrossOrigin(r) {
@@ -43,9 +43,10 @@ func (s *Server) crossOriginHandler(next http.Handler) http.Handler {
 }
 
 // isAllowedHost reports whether host, a request's Host header, names the
-// server in a way DNS rebinding cannot forge: localhost, an IP literal, or
-// the host the server listens on. The crush client sends its --host
-// address, which passes whenever the server was started with the same one.
+// server in a way DNS rebinding cannot forge: localhost, an IP literal, the
+// host the server listens on, or a name the user allowed explicitly (a
+// reverse proxy's domain, say). The crush client sends its --host address,
+// which passes whenever the server was started with the same one.
 func (s *Server) isAllowedHost(host string) bool {
 	name := (&url.URL{Host: host}).Hostname()
 	if strings.EqualFold(name, "localhost") {
@@ -54,7 +55,15 @@ func (s *Server) isAllowedHost(host string) bool {
 	if _, err := netip.ParseAddr(name); err == nil {
 		return true
 	}
-	return strings.EqualFold(name, (&url.URL{Host: s.Addr}).Hostname())
+	if strings.EqualFold(name, (&url.URL{Host: s.Addr}).Hostname()) {
+		return true
+	}
+	for _, allowed := range s.allowedHosts {
+		if strings.EqualFold(name, (&url.URL{Host: allowed}).Hostname()) {
+			return true
+		}
+	}
+	return false
 }
 
 // isCrossOrigin reports whether a browser marked r as sent by a page from

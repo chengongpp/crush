@@ -165,6 +165,7 @@ Option keys are kebab-case in `crushrc` and snake_case under `options` in
 | `option skill-path`                  | `options.skills_paths`                      |
 | `option global-skill-path`           | `options.global_skills_paths`               |
 | `option disable-skill`               | `options.disabled_skills`                   |
+| `option allow-host`                  | `options.allowed_hosts`                     |
 | `option prompt <name> <path>`        | `options.prompts.<name>`                    |
 | `option ui compact`                  | `options.tui.compact_mode`                  |
 | `option ui diff`                     | `options.tui.diff_mode`                     |

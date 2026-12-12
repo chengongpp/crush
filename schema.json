@@ -1024,6 +1024,17 @@
           "type": "array",
           "description": "List of skill names to disable and hide from the agent"
         },
+        "allowed_hosts": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "crush.example.com",
+              "devbox.lan"
+            ]
+          },
+          "type": "array",
+          "description": "Additional Host header values the server accepts over TCP"
+        },
         "search_provider": {
           "type": "string",
           "enum": [

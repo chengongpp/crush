@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/charmbracelet/crush/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,4 +38,50 @@ func TestCrossOriginHandler(t *testing.T) {
 			require.Equal(t, tc.want, rec.Code)
 		})
 	}
+}
+
+// TestCrossOriginHandlerAllowedHosts guards that a name configured with
+// --allow-host or options.allowed_hosts passes the Host check, port or not,
+// while other names still do not.
+func TestCrossOriginHandlerAllowedHosts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, host string
+		want       int
+	}{
+		{"configured name", "crush.example.com", http.StatusOK},
+		{"configured name with port", "crush.example.com:8443", http.StatusOK},
+		{"configured name different case", "Crush.Example.COM", http.StatusOK},
+		{"configured name with trailing port mismatch", "crush.example.com:9000", http.StatusOK},
+		{"sibling name", "evil.example.com", http.StatusForbidden},
+		{"suffix of configured name", "xcrush.example.com", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := NewServer(nil, "tcp", "0.0.0.0:4141")
+			srv.AllowHosts("crush.example.com", "  crush.lan:8080  ", "")
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/health", nil)
+			req.Host = tc.host
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			require.Equal(t, tc.want, rec.Code)
+		})
+	}
+}
+
+// TestCrossOriginHandlerConfiguredAllowedHosts guards that the config
+// option reaches the Host check.
+func TestCrossOriginHandlerConfiguredAllowedHosts(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.NewTestStore(&config.Config{
+		Options: &config.Options{AllowedHosts: []string{"crush.internal"}},
+	})
+	srv := NewServer(cfg, "tcp", "0.0.0.0:4141")
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/health", nil)
+	req.Host = "crush.internal"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
 }

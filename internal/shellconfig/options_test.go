@@ -88,6 +88,25 @@ option context-path CRUSH.md`
 	require.Equal(t, "CRUSH.md", paths[1])
 }
 
+func TestOption_AllowHost(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	script := `option allow-host crush.lan
+option allow-host crush.example.com:8443`
+	path := filepath.Join(dir, "crushrc")
+
+	jsonBytes, err := LoadShellConfig(t.Context(), path, []byte(script))
+	require.NoError(t, err)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+
+	opts := result["options"].(map[string]any)
+	hosts := opts["allowed_hosts"].([]any)
+	require.Equal(t, []any{"crush.lan", "crush.example.com:8443"}, hosts)
+}
+
 func TestOption_Reset(t *testing.T) {
 	t.Parallel()
 

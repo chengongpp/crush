@@ -17,10 +17,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var serverHost string
+var (
+	serverHost        string
+	serverAllowedHost []string
+)
 
 func init() {
 	serverCmd.Flags().StringVarP(&serverHost, "host", "H", server.DefaultHost(), "Server host  (HTTP, TCP or Unix socket)")
+	serverCmd.Flags().StringArrayVar(&serverAllowedHost, "allow-host", nil, "Additional Host header value the server accepts over TCP (repeatable)")
 	rootCmd.AddCommand(serverCmd)
 }
 
@@ -39,6 +43,11 @@ Usage:
 
   # Serve over a Unix socket (default)
   crush server --host unix:///tmp/crush.sock
+
+  # Serve over TCP and also accept requests addressed to a LAN name or a
+  # reverse proxy's domain (localhost, IP addresses, and the listen address
+  # are always accepted)
+  crush server --host http://0.0.0.0:8080 --allow-host crush.lan --allow-host crush.example.com
 
 While the server is running, browse the HTTP API docs at /v1/docs/
 (e.g. http://127.0.0.1:8080/v1/docs/). The OpenAPI 3.1 spec is served
@@ -80,6 +89,7 @@ started this way does not reap itself or its workspaces when idle.
 		}
 
 		srv := server.NewServer(cfg, hostURL.Scheme, hostURL.Host)
+		srv.AllowHosts(serverAllowedHost...)
 		srv.SetLogger(slog.Default())
 		if os.Getenv(spawnedServerEnv) == "" {
 			// Started explicitly: keep running when idle and keep hosted
