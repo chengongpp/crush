@@ -30,6 +30,7 @@ import (
 	"github.com/charmbracelet/crush/internal/client"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
+	"github.com/charmbracelet/crush/internal/dsh"
 	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/crush/internal/lock"
 	crushlog "github.com/charmbracelet/crush/internal/log"
@@ -63,6 +64,11 @@ func init() {
 	rootCmd.Flags().BoolP("help", "h", false, "Help")
 	rootCmd.PersistentFlags().CountP("yolo", "y", "Skip permission prompts: -y to stop being asked and block dangerous commands, -yy to allow them too")
 	rootCmd.PersistentFlags().StringSlice("channels", nil, "MCP servers to enable as channels (repeatable), e.g. --channels server:webhook")
+	rootCmd.PersistentFlags().String("backend", "", "Backend to drive the TUI with: \"dsh\" uses a running DeepSeek Harness host (default: the in-process Crush agent)")
+	rootCmd.PersistentFlags().String("dsh-url", "", "DeepSeek Harness host URL for --backend dsh (default $DSH_WEB_URL)")
+	rootCmd.PersistentFlags().String("dsh-token", "", "DeepSeek Harness launch token for --backend dsh (default $DSH_WEB_TOKEN)")
+	rootCmd.PersistentFlags().String("dsh-provider", "", "Harness provider route for --backend dsh (default: host default)")
+	rootCmd.PersistentFlags().String("dsh-model", "", "Harness model for --backend dsh (default: host default)")
 	_ = rootCmd.PersistentFlags().MarkHidden("channels")
 	rootCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	rootCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
@@ -303,10 +309,77 @@ func setupWorkspaceWithProgressBar(cmd *cobra.Command) (workspace.Workspace, fun
 // ClientWorkspace. Otherwise it creates an in-process app.App and
 // returns an AppWorkspace.
 func setupWorkspace(cmd *cobra.Command) (workspace.Workspace, func(), error) {
+	if useDSHBackend(cmd) {
+		return setupDSHWorkspace(cmd)
+	}
 	if useClientServer() {
 		return setupClientServerWorkspace(cmd)
 	}
 	return setupLocalWorkspace(cmd)
+}
+
+// useDSHBackend reports whether the TUI should drive a running DeepSeek
+// Harness host instead of Crush's in-process agent.
+func useDSHBackend(cmd *cobra.Command) bool {
+	if v, _ := cmd.Flags().GetString("backend"); v == "dsh" {
+		return true
+	}
+	return os.Getenv("CRUSH_BACKEND") == "dsh"
+}
+
+// setupDSHWorkspace connects the TUI to a running harness host.
+func setupDSHWorkspace(cmd *cobra.Command) (workspace.Workspace, func(), error) {
+	ctx := cmd.Context()
+	debug, _ := cmd.Flags().GetBool("debug")
+	dataDir, _ := cmd.Flags().GetString("data-dir")
+
+	cwd, err := ResolveCwd(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, err := config.Init(ctx, cwd, dataDir, debug)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	baseURL, _ := cmd.Flags().GetString("dsh-url")
+	if baseURL == "" {
+		baseURL = os.Getenv("DSH_WEB_URL")
+	}
+	if baseURL == "" {
+		return nil, nil, fmt.Errorf("the dsh backend needs a host URL: pass --dsh-url or set DSH_WEB_URL")
+	}
+	token, _ := cmd.Flags().GetString("dsh-token")
+	if token == "" {
+		token = os.Getenv("DSH_WEB_TOKEN")
+	}
+	if token == "" {
+		return nil, nil, fmt.Errorf("the dsh backend needs a launch token: pass --dsh-token or set DSH_WEB_TOKEN")
+	}
+	provider, _ := cmd.Flags().GetString("dsh-provider")
+	model, _ := cmd.Flags().GetString("dsh-model")
+
+	client, err := dsh.New(dsh.Config{BaseURL: baseURL, Token: token, Interactions: "answer"})
+	if err != nil {
+		return nil, nil, err
+	}
+	connectCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := client.Connect(connectCtx); err != nil {
+		return nil, nil, err
+	}
+
+	ws, err := workspace.NewDSHWorkspace(ctx, workspace.DSHOptions{
+		Client:     client,
+		Store:      store,
+		Provider:   provider,
+		Model:      model,
+		WorkingDir: cwd,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return ws, func() { ws.Shutdown() }, nil
 }
 
 // sysadminModeWarning is printed to stderr whenever -yy puts a session in

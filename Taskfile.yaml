@@ -40,6 +40,16 @@ tasks:
     env:
       GOEXPERIMENT: null
 
+  build:dsh:
+    desc: Build the TUI with the DeepSeek Harness backend (crush-dsh)
+    vars:
+      LDFLAGS: '{{if .VERSION}}-ldflags="-X github.com/charmbracelet/crush/internal/version.Version={{.VERSION}}"{{end}}'
+    cmds:
+      - "go build -v {{if .RACE}}-race{{end}} {{.LDFLAGS}} -o crush-dsh ./cmd/crush-dsh"
+    sources:
+      - ./**/*.go
+      - go.mod
+
   build:
     desc: Run build
     vars:
