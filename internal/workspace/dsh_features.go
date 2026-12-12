@@ -130,8 +130,12 @@ func (w *DSHWorkspace) publishCommandExchange(sid, line, text string, failed boo
 
 // AgentSummarize implements Crush's /summarize by invoking the harness
 // /compact command.
-func (w *DSHWorkspace) AgentSummarize(ctx context.Context, sessionID string) error {
-	handled, err := w.tryRunCommand(ctx, sessionID, "/compact")
+func (w *DSHWorkspace) AgentSummarize(ctx context.Context, sessionID, instructions string) error {
+	command := "/compact"
+	if instructions != "" {
+		command += " " + instructions
+	}
+	handled, err := w.tryRunCommand(ctx, sessionID, command)
 	if err != nil {
 		return err
 	}

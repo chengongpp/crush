@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/crush/internal/agent/notify"
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/commands"
+	"github.com/charmbracelet/crush/internal/compaction"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/dsh"
 	"github.com/charmbracelet/crush/internal/history"
@@ -778,6 +779,45 @@ func (w *DSHWorkspace) AgentClearQueue(string) {}
 
 func (w *DSHWorkspace) AgentSetMain(string) error { return nil }
 
+// SetSessionModel asks the harness to switch the session's model.
+func (w *DSHWorkspace) SetSessionModel(ctx context.Context, sessionID string, sel config.SelectedModel) error {
+	if sel.Model == "" {
+		return nil
+	}
+	req := map[string]any{"sessionId": sessionID, "provider": sel.Provider, "model": sel.Model}
+	if sel.ReasoningEffort != "" {
+		req["reasoningEffort"] = sel.ReasoningEffort
+	}
+	_, err := w.client.Call(ctx, "session/selectModel", map[string]any{"request": req})
+	return err
+}
+
+// errDSHUnsupported reports a Workspace capability the harness does not
+// expose. The TUI hides these actions for the dsh backend.
+var errDSHUnsupported = errors.New("the dsh backend does not support this action")
+
+func (w *DSHWorkspace) AgentRestoreSummarize(context.Context, string) error {
+	return errDSHUnsupported
+}
+
+func (w *DSHWorkspace) AgentSummarizePreview(context.Context, string, string) (compaction.Preview, error) {
+	return compaction.Preview{}, errDSHUnsupported
+}
+
+func (w *DSHWorkspace) AgentConfirmSummarize(context.Context, string, compaction.Preview) error {
+	return errDSHUnsupported
+}
+
+func (w *DSHWorkspace) AgentDiscardSummarize(context.Context, string, string) error {
+	return errDSHUnsupported
+}
+
+func (w *DSHWorkspace) AgentRunningBackgroundJobs(string) int { return 0 }
+
+func (w *DSHWorkspace) AgentSessionStatus(string) (bool, AgentModel) {
+	return w.AgentIsBusy(), w.AgentModel()
+}
+
 func (w *DSHWorkspace) UpdateAgentModel(ctx context.Context) error {
 	cfg := w.store.Config()
 	if cfg == nil {
@@ -953,15 +993,21 @@ func (w *DSHWorkspace) answerQuestion(ev dsh.RemoteEvent) {
 	_ = w.events.Answer(answerCtx, ev.EventID, out)
 }
 
-func (w *DSHWorkspace) QuestionAnswer(responses []question.Answer) bool {
-	return w.questions.Answer(responses)
+func (w *DSHWorkspace) QuestionAnswer(batchID string, responses []question.Answer) bool {
+	return w.questions.Answer(batchID, responses)
 }
 
-func (w *DSHWorkspace) QuestionCancel() bool { return w.questions.Cancel() }
+func (w *DSHWorkspace) QuestionCancel(batchID string) bool { return w.questions.Cancel(batchID) }
 
 // ---------------------------------------------------------------------------
 // host, pinentry, ssh, files, history
 // ---------------------------------------------------------------------------
+
+// PersistShellCommand cannot store the result locally: the conversation
+// lives in the harness, which owns the session database.
+func (w *DSHWorkspace) PersistShellCommand(context.Context, string, string, string, int) error {
+	return errDSHUnsupported
+}
 
 func (w *DSHWorkspace) HostContext(context.Context) (proto.HostContext, error) {
 	return proto.HostContext{}, nil
@@ -976,9 +1022,11 @@ func (w *DSHWorkspace) FileTrackerRecordRead(context.Context, string, string) {}
 func (w *DSHWorkspace) FileTrackerLastReadTime(context.Context, string, string) time.Time {
 	return time.Time{}
 }
+
 func (w *DSHWorkspace) FileTrackerListReadFiles(context.Context, string) ([]string, error) {
 	return nil, nil
 }
+
 func (w *DSHWorkspace) ListSessionHistory(context.Context, string) ([]history.File, error) {
 	return nil, nil
 }
@@ -992,6 +1040,7 @@ func (w *DSHWorkspace) LSPStopAll(context.Context)       {}
 func (w *DSHWorkspace) LSPGetStates() map[string]LSPClientInfo {
 	return nil
 }
+
 func (w *DSHWorkspace) LSPGetDiagnosticCounts(string) lsp.DiagnosticCounts {
 	return lsp.DiagnosticCounts{}
 }
@@ -1003,6 +1052,8 @@ func (w *DSHWorkspace) LSPGetDiagnosticCounts(string) lsp.DiagnosticCounts {
 func (w *DSHWorkspace) Config() *config.Config { return w.store.Config() }
 
 func (w *DSHWorkspace) WorkingDir() string { return w.workingDir }
+
+func (w *DSHWorkspace) ShouldOnboard() bool { return w.store.ShouldOnboard() }
 
 func (w *DSHWorkspace) GitBranch(context.Context) (string, error) { return "", nil }
 
@@ -1058,9 +1109,11 @@ func (w *DSHWorkspace) MCPRefreshResources(context.Context, string) {}
 func (w *DSHWorkspace) ReadMCPResource(context.Context, string, string) ([]MCPResourceContents, error) {
 	return nil, nil
 }
+
 func (w *DSHWorkspace) ListMCPPrompts(context.Context) ([]commands.MCPPrompt, error) {
 	return nil, nil
 }
+
 func (w *DSHWorkspace) GetMCPPrompt(string, string, map[string]string) (string, error) {
 	return "", nil
 }
@@ -1069,6 +1122,7 @@ func (w *DSHWorkspace) DisableDockerMCP() error               { return nil }
 func (w *DSHWorkspace) MCPSetServerDisabled(context.Context, string, bool) error {
 	return w.mcpUnsupported()
 }
+
 func (w *DSHWorkspace) MCPSetServerConfigDisabled(context.Context, string, bool) error {
 	return w.mcpUnsupported()
 }

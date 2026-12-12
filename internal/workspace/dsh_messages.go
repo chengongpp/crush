@@ -199,7 +199,8 @@ func (w *DSHWorkspace) handleAssistantFrame(st *dshSessionState, frame *struct {
 		EventType string `json:"eventType"`
 		Seq       int64  `json:"seq"`
 	} `json:"outcome"`
-}) {
+},
+) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch frame.Type {
