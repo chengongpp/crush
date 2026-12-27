@@ -4,8 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"html/template"
 	"strings"
+	"text/template"
 	"time"
 
 	"charm.land/fantasy"
@@ -28,8 +28,8 @@ var jobOutputDescriptionTmpl string
 var jobOutputDescriptionTpl = template.Must(template.New("jobOutputDescription").Parse(jobOutputDescriptionTmpl))
 
 type JobOutputParams struct {
-	ShellID string `json:"shell_id" description:"The ID of the background shell to retrieve output from"`
-	Wait    bool   `json:"wait" description:"If true, block until the background shell completes, for at most 2 minutes by default, before returning output"`
+	ShellID string `json:"shell_id,omitempty" description:"The background shell to read; omit to list this session's jobs and their IDs"`
+	Wait    bool   `json:"wait,omitempty" description:"If true, block until the background shell completes, for at most 2 minutes by default, before returning output"`
 	// TimeoutSeconds bounds how long a wait=true call blocks before
 	// returning the output available so far. Defaults to 2 minutes.
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty" description:"Maximum seconds to wait for output when wait is true. Defaults to 120."`
@@ -55,7 +55,7 @@ func newJobOutputTool(spillDir string, jobs BackgroundJobs, progress pubsub.Publ
 		jobOutputToolDescription(jobs.Reports()),
 		func(ctx context.Context, params JobOutputParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if params.ShellID == "" {
-				return fantasy.NewTextErrorResponse("missing shell_id"), nil
+				return listJobs(ctx, jobs)
 			}
 
 			bgManager := shell.GetBackgroundShellManager()
@@ -77,11 +77,11 @@ func newJobOutputTool(spillDir string, jobs BackgroundJobs, progress pubsub.Publ
 					limit = time.Duration(*params.TimeoutSeconds) * time.Second
 				}
 				waitCtx, cancel := context.WithTimeout(ctx, limit)
-				waitWithProgress(waitCtx, bgShell, newProgressReporter(progress, GetSessionFromContext(ctx), call.ID))
+				waitWithProgress(waitCtx, bgShell, newProgressReporter(ctx, progress, GetSessionFromContext(ctx), call.ID))
 				cancel()
 			}
 
-			result := ReadJobResult(bgShell, spillDir)
+			result := ReadJobResult(ctx, bgShell, spillDir)
 			// A cancelled call's result may never reach the model, so it
 			// does not stand in for the report.
 			endRead(result.Done && ctx.Err() == nil)
