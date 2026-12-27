@@ -338,3 +338,20 @@ func initGoose() error {
 
 	return gooseInitErr
 }
+
+// OpenSQLite opens a standalone SQLite database file using Crush's configured
+// SQLite driver and standard pragmas, serialized to a single connection.
+func OpenSQLite(dbPath string) (*sql.DB, error) {
+	if dbPath == "" {
+		return nil, fmt.Errorf("database path is empty")
+	}
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		return nil, fmt.Errorf("failed to create database directory: %w", err)
+	}
+	conn, err := openDB(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	return conn, nil
+}

@@ -27,6 +27,7 @@ func init() {
 	shell.RegisterBuiltin("hook", handleHook)
 	shell.RegisterBuiltin("option", handleOption)
 	shell.RegisterBuiltin("tool", handleTool)
+	shell.RegisterBuiltin("bot", handleBot)
 }
 
 // usage prints a usage message to stderr and returns an error.

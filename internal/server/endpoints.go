@@ -1160,5 +1160,176 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Accepts(proto.SkillSetDisabledRequest{}).
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceSetSkillConfigDisabled),
+
+		// Bot Coordinator endpoints (/v1/bot/...)
+		apigen.Get("/v1/bot/status").
+			Summary("Get Bot Coordinator status and context budget layers").
+			Tags("bot").
+			Fails(503).
+			Handle(c.handleGetBotStatus),
+
+		apigen.Get("/v1/bot/messages").
+			Summary("List visible Bot main conversation messages").
+			Tags("bot").
+			QueryParam("limit", "Maximum messages to return").
+			Fails(500, 503).
+			Handle(c.handleGetBotMessages),
+
+		apigen.Post("/v1/bot/messages").
+			Summary("Send a user message (or mid-turn steer) to the Bot Coordinator").
+			Tags("bot").
+			Fails(400, 503).
+			Handle(c.handlePostBotMessages),
+
+		apigen.Get("/v1/bot/events").
+			Summary("Stream Bot Coordinator events (SSE)").
+			Tags("bot").
+			SSE().
+			Fails(503).
+			Handle(c.handleGetBotEvents),
+
+		apigen.Post("/v1/bot/cancel").
+			Summary("Cancel the active Bot Coordinator turn").
+			Tags("bot").
+			Fails(503).
+			Handle(c.handlePostBotCancel),
+
+		apigen.Post("/v1/bot/compact").
+			Summary("Trigger manual synchronous segment compaction").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handlePostBotCompact),
+
+		apigen.Post("/v1/bot/reset").
+			Summary("Manual zero-LLM context reset (/new-bot) preserving history for search").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handlePostBotReset),
+
+		apigen.Post("/v1/bot/backup").
+			Summary("Create an online backup snapshot of Bot state").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handlePostBotBackup),
+
+		apigen.Post("/v1/bot/initialize").
+			Summary("Back up current Bot state and start a fresh main conversation").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handlePostBotInitialize),
+
+		apigen.Post("/v1/bot/questions/{qid}/answer").
+			Summary("Answer a blocking ask_user question from the Bot Coordinator").
+			Tags("bot").
+			PathParam("qid", "Question ID").
+			Fails(400, 404, 503).
+			Handle(c.handlePostBotQuestionAnswer),
+
+		apigen.Get("/v1/bot/spaces").
+			Summary("List Bot task spaces").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handleGetBotSpaces),
+
+		apigen.Post("/v1/bot/spaces").
+			Summary("Create a Bot task space").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotSpaces),
+
+		apigen.Get("/v1/bot/spaces/{sid}").
+			Summary("Get a Bot task space and its tasks").
+			Tags("bot").
+			PathParam("sid", "Space ID").
+			Fails(404, 500, 503).
+			Handle(c.handleGetBotSpace),
+
+		apigen.Put("/v1/bot/spaces/{sid}").
+			Summary("Update a Bot task space (external edit reflected in next delta block)").
+			Tags("bot").
+			PathParam("sid", "Space ID").
+			Fails(400, 404, 500, 503).
+			Handle(c.handlePatchBotSpace),
+
+		apigen.Get("/v1/bot/spaces/{sid}/context").
+			Summary("Read a Bot task space's context.md").
+			Tags("bot").
+			PathParam("sid", "Space ID").
+			Fails(404, 500, 503).
+			Handle(c.handleGetBotSpaceContext),
+
+		apigen.Put("/v1/bot/spaces/{sid}/context").
+			Summary("Edit a Bot task space's context.md as user (triggers next-turn delta notice)").
+			Tags("bot").
+			PathParam("sid", "Space ID").
+			Fails(400, 404, 409, 500, 503).
+			Handle(c.handlePutBotSpaceContext),
+
+		apigen.Get("/v1/bot/tasks").
+			Summary("List Bot delegated assignment tasks").
+			Tags("bot").
+			QueryParam("space_id", "Optional space ID filter").
+			Fails(500, 503).
+			Handle(c.handleGetBotTasks),
+
+		apigen.Get("/v1/bot/tasks/{sid}").
+			Summary("Get a single Bot delegated assignment task").
+			Tags("bot").
+			PathParam("sid", "Task Session ID").
+			Fails(404, 500, 503).
+			Handle(c.handleGetBotTask),
+
+		apigen.Post("/v1/bot/tasks/{sid}/complete").
+			Summary("Mark a Bot delegated task completed by user").
+			Tags("bot").
+			PathParam("sid", "Task Session ID").
+			Fails(404, 500, 503).
+			Handle(c.handlePostBotTaskComplete),
+
+		apigen.Get("/v1/bot/ledger").
+			Summary("List Bot working-state ledger entries").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handleGetBotLedger),
+
+		apigen.Post("/v1/bot/ledger").
+			Summary("Add a working-state ledger entry as user").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotLedger),
+
+		apigen.Put("/v1/bot/ledger/{eid}").
+			Summary("Update a working-state ledger entry as user").
+			Tags("bot").
+			PathParam("eid", "Entry ID").
+			Fails(400, 404, 500, 503).
+			Handle(c.handlePatchBotLedger),
+
+		apigen.Delete("/v1/bot/ledger/{eid}").
+			Summary("Close a working-state ledger entry as user").
+			Tags("bot").
+			PathParam("eid", "Entry ID").
+			Fails(404, 500, 503).
+			Handle(c.handleDeleteBotLedger),
+
+		apigen.Get("/v1/bot/memory").
+			Summary("Read Bot isolated MEMORY.md").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handleGetBotMemory),
+
+		apigen.Put("/v1/bot/memory").
+			Summary("Edit Bot isolated MEMORY.md as user (triggers prompt-only prefix refresh)").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePutBotMemory),
+
+		apigen.Get("/v1/bot/search").
+			Summary("Search archived and active Bot main conversation messages").
+			Tags("bot").
+			QueryParam("q", "Search query").
+			QueryParam("limit", "Maximum hits").
+			Fails(500, 503).
+			Handle(c.handleGetBotSearch),
 	}
 }

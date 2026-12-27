@@ -1267,7 +1267,37 @@ type Config struct {
 	// Env is a map of environment variables set on startup.
 	Env map[string]string `json:"env,omitempty" jsonschema:"description=Environment variables to set on startup"`
 
+	// Bot configures Crush's Bunny-style Bot Coordinator mode.
+	Bot *BotConfig `json:"bot,omitempty" jsonschema:"description=Bot coordinator mode settings"`
+
 	Agents map[string]Agent `json:"-"`
+}
+
+// BotConfig holds configuration for Crush's Bunny-style Bot Coordinator mode.
+type BotConfig struct {
+	Enabled              bool   `json:"enabled,omitempty" jsonschema:"description=Enable bot coordinator mode"`
+	HomeDir              string `json:"home_dir,omitempty" jsonschema:"description=Directory for bot data, spaces, memory, and backups"`
+	MemoryEnabled        bool   `json:"memory_enabled,omitempty" jsonschema:"description=Enable isolated long-term MEMORY.md and remember tool"`
+	HelperAgents         *bool  `json:"helper_agents,omitempty" jsonschema:"description=Enable read-only explore/verifier helper sub-agents (default true)"`
+	VerdictGate          bool   `json:"verdict_gate,omitempty" jsonschema:"description=Require async review verdict claim before closing gated tasks"`
+	ReviewChecks         *bool  `json:"review_checks,omitempty" jsonschema:"description=Enable typed done_when file verification checks on task reports (default true)"`
+	MaxActiveAssignments int    `json:"max_active_assignments,omitempty" jsonschema:"description=Maximum concurrent delegated tasks (default 20)"`
+}
+
+// HelperAgentsEnabled returns whether read-only helper sub-agents are enabled (default true).
+func (b *BotConfig) HelperAgentsEnabled() bool {
+	if b == nil || b.HelperAgents == nil {
+		return true
+	}
+	return *b.HelperAgents
+}
+
+// ReviewChecksEnabled returns whether typed done_when checks are enabled (default true).
+func (b *BotConfig) ReviewChecksEnabled() bool {
+	if b == nil || b.ReviewChecks == nil {
+		return true
+	}
+	return *b.ReviewChecks
 }
 
 // cloneForWrite returns a copy of c that the store's typed field mutators

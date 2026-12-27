@@ -88,6 +88,20 @@ func (c *Client) ClientID() string {
 	return c.clientID
 }
 
+// HTTPClient returns the underlying HTTP client configured with this client's
+// transport (supporting HTTP, TCP, Unix domain sockets, and Windows named pipes).
+func (c *Client) HTTPClient() *http.Client {
+	return c.h
+}
+
+// BaseURL returns the base URL targeting the server over this client's transport.
+func (c *Client) BaseURL() string {
+	host := DummyHost
+	if c.network == "tcp" {
+		host = c.addr
+	}
+	return "http://" + host
+}
 // Health checks the server's health status.
 func (c *Client) Health(ctx context.Context) error {
 	rsp, err := c.get(ctx, "/health", nil, nil)
