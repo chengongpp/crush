@@ -6,11 +6,40 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/charmbracelet/crush/internal/search"
 	"github.com/stretchr/testify/require"
 )
+
+type providerFetcherStub struct{}
+
+func (providerFetcherStub) Name() string { return "provider-fetcher-test" }
+
+func (providerFetcherStub) Search(context.Context, string, int) ([]search.Result, error) {
+	return nil, nil
+}
+
+func (providerFetcherStub) Fetch(_ context.Context, url string) (string, error) {
+	return "provider markdown: " + url, nil
+}
+
+var registerProviderFetcherStub = sync.OnceFunc(func() {
+	search.Register("provider-fetcher-test", func(*http.Client, search.Config) (search.Provider, error) {
+		return providerFetcherStub{}, nil
+	})
+})
+
+func TestFetchURLWithProviderUsesProviderFetcher(t *testing.T) {
+	registerProviderFetcherStub()
+	content, err := FetchURLWithProvider(t.Context(), http.DefaultClient, "https://example.com/article", search.Config{
+		Provider: "provider-fetcher-test",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "provider markdown: https://example.com/article", content)
+}
 
 func TestFormatJSONPreservesNumbers(t *testing.T) {
 	t.Parallel()

@@ -22,9 +22,10 @@ const (
 
 // searchProviderLabels maps provider identifiers to their display names.
 var searchProviderLabels = map[string]string{
-	"duckduckgo": "DuckDuckGo",
-	"deepseek":   "DeepSeek",
-	"bing":       "Bing",
+	"duckduckgo":   "DuckDuckGo",
+	"deepseek":     "DeepSeek",
+	"deepseek_api": "DeepSeek Search API",
+	"bing":         "Bing",
 }
 
 // SearchProviderLabel returns the display label for a search provider

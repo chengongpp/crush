@@ -1074,9 +1074,10 @@
           "enum": [
             "duckduckgo",
             "deepseek",
+            "deepseek_api",
             "bing"
           ],
-          "description": "Search provider for the web_search tool",
+          "description": "Search provider for web_search and fetch-capable agentic_fetch providers",
           "default": "duckduckgo"
         },
         "vision_model": {

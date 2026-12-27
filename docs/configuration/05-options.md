@@ -53,6 +53,9 @@ String Keys:
                                    turtle)
   default-mode string              mode Crush starts in: normal, yolo,
                                    sysadmin, or plan (default normal)
+  search-provider string           web search and fetch provider: duckduckgo,
+                                   deepseek, deepseek_api, or bing (default
+                                   duckduckgo)
   attribution-trailer-style string attribution trailer: none, co-authored-by,
                                    or assisted-by
 
@@ -118,6 +121,12 @@ A few details worth knowing:
 - `subagents false` removes the tools agents use to start and manage other
   agents (`agent`, `agent_dispatch`, `agent_send`, `agent_status`,
   `agent_stop`, and `agentic_fetch`).
+- `search-provider deepseek_api` uses DeepSeek's dedicated Search and Fetch
+  APIs for both `web_search` and `agentic_fetch` web retrieval. It requires
+  `DEEPSEEK_API_KEY`, falling back to `providers.deepseek.api_key`. The
+  `deepseek` provider instead uses DeepSeek's model-hosted search tool and
+  keeps direct webpage fetching. See [DeepSeek's Search and Fetch
+  documentation](https://api-docs.deepseek.com/zh-cn/guides/search/).
 - `redact-secrets false` sends tool output, `!` commands, and attachments to
   the model without hiding the secrets in them. See
   [Secret Redaction](/advanced/secret-redaction).
@@ -169,6 +178,7 @@ Option keys are kebab-case in `crushrc` and snake_case under `options` in
 | `option notifications`               | `options.notifications`                     |
 | `option coreutils`                   | `options.coreutils`                         |
 | `option default-mode`                | `options.default_mode`                      |
+| `option search-provider`             | `options.search_provider`                   |
 | `option request-timeout`             | `options.request_timeout`                   |
 | `option max-background-jobs`         | `options.max_background_jobs`               |
 | `option max-subagent-steps`          | `options.max_subagent_steps`                |

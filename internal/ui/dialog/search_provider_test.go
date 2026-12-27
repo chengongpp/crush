@@ -41,7 +41,7 @@ func TestSearchProviderListsProviders(t *testing.T) {
 
 	sp := newTestSearchProvider(t, &config.Config{})
 	items := sp.list.FilteredItems()
-	require.Len(t, items, 3)
+	require.Len(t, items, 4)
 
 	var duckduckgoItem *SearchProviderItem
 	for _, it := range items {
@@ -60,14 +60,14 @@ func TestSearchProviderListsProviders(t *testing.T) {
 func TestSearchProviderMarksCurrent(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Options: &config.Options{SearchProvider: "deepseek"}}
+	cfg := &config.Config{Options: &config.Options{SearchProvider: "deepseek_api"}}
 	sp := newTestSearchProvider(t, cfg)
 
 	var deepseekItem *SearchProviderItem
 	for _, it := range sp.list.FilteredItems() {
 		item, ok := it.(*SearchProviderItem)
 		require.True(t, ok)
-		if item.name == "deepseek" {
+		if item.name == "deepseek_api" {
 			deepseekItem = item
 		}
 	}
@@ -98,5 +98,5 @@ func TestSearchProviderNavigationMovesSelection(t *testing.T) {
 	action := sp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	sel, ok := action.(ActionSelectSearchProvider)
 	require.True(t, ok)
-	require.Equal(t, "deepseek", sel.Provider)
+	require.Equal(t, "deepseek_api", sel.Provider)
 }

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	md "github.com/JohannesKaufmann/html-to-markdown"
+	"github.com/charmbracelet/crush/internal/search"
 	"golang.org/x/net/html"
 )
 
@@ -84,6 +85,19 @@ func FetchURLAndConvert(ctx context.Context, client *http.Client, url string) (s
 	}
 
 	return content, nil
+}
+
+// FetchURLWithProvider delegates fetching to providers that offer their own
+// fetch API. Other providers keep the direct HTML-to-Markdown path.
+func FetchURLWithProvider(ctx context.Context, client *http.Client, url string, cfg search.Config) (string, error) {
+	provider, err := search.New(client, cfg)
+	if err != nil {
+		return "", fmt.Errorf("failed to initialize fetch provider: %w", err)
+	}
+	if fetcher, ok := provider.(search.Fetcher); ok {
+		return fetcher.Fetch(ctx, url)
+	}
+	return FetchURLAndConvert(ctx, client, url)
 }
 
 // removeNoisyElements removes script, style, nav, header, footer, and other

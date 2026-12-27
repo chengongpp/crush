@@ -37,12 +37,17 @@ type Provider interface {
 	Search(ctx context.Context, query string, maxResults int) ([]Result, error)
 }
 
+// Fetcher retrieves the Markdown content of a web page.
+type Fetcher interface {
+	Fetch(ctx context.Context, url string) (string, error)
+}
+
 // Config controls which provider the search layer uses and supplies
 // provider-specific credentials.
 type Config struct {
 	// Provider is the registered provider name. Empty means the default.
 	Provider string
-	// DeepSeekAPIKey authenticates the DeepSeek server-side search tool.
+	// DeepSeekAPIKey authenticates DeepSeek search and fetch providers.
 	DeepSeekAPIKey string
 	// DeepSeekModel is the model used for the DeepSeek server-side tool.
 	DeepSeekModel string

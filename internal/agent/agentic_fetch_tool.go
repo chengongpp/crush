@@ -121,7 +121,7 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client, a
 
 			if params.URL != "" {
 				// URL mode: fetch the URL content first.
-				content, err := tools.FetchURLAndConvert(ctx, client, params.URL)
+				content, err := tools.FetchURLWithProvider(ctx, client, params.URL, search.FromConfig(c.cfg.Config()))
 				if err != nil {
 					return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to fetch URL: %s", err)), nil
 				}
@@ -233,7 +233,7 @@ func (c *coordinator) fetchSubAgent(parentID, systemPrompt string, fetchTools []
 // told which of those can read a large page it saves.
 func (c *coordinator) fetchSubagentTools(tmpDir string, client *http.Client, allowed []string, small Model) []fantasy.AgentTool {
 	return wrapToolsWithHooks(append([]fantasy.AgentTool{
-		tools.NewWebFetchTool(tmpDir, client, pageReaders(allowed)),
+		tools.NewWebFetchTool(tmpDir, client, pageReaders(allowed), search.FromConfig(c.cfg.Config())),
 		tools.NewWebSearchTool(client, search.FromConfig(c.cfg.Config())),
 	}, onlyAllowedTools(append(c.readTools(tmpDir, false, small, nil), tools.NewSourcegraphTool(client)), allowed)...), c.hookRunner)
 }

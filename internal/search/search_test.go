@@ -20,6 +20,7 @@ func TestRegisteredProviders(t *testing.T) {
 	names := Names()
 	require.Contains(t, names, "duckduckgo")
 	require.Contains(t, names, "deepseek")
+	require.Contains(t, names, DeepSeekAPIProvider)
 	require.Contains(t, names, "bing")
 }
 
@@ -44,6 +45,21 @@ func TestNewSelectsProvider(t *testing.T) {
 	p, err = New(http.DefaultClient, Config{Provider: "bing"})
 	require.NoError(t, err)
 	require.Equal(t, "bing", p.Name())
+}
+
+// TestNewDeepSeekAPI verifies registry selection and Fetcher discovery.
+func TestNewDeepSeekAPI(t *testing.T) {
+	p, err := New(http.DefaultClient, Config{
+		Provider:       DeepSeekAPIProvider,
+		DeepSeekAPIKey: "test-key",
+	})
+	require.NoError(t, err)
+	require.Equal(t, DeepSeekAPIProvider, p.Name())
+	require.Implements(t, (*Fetcher)(nil), p)
+
+	api, ok := p.(*DeepSeekAPI)
+	require.True(t, ok)
+	require.Equal(t, "test-key", api.apiKey)
 }
 
 // TestFromConfig verifies the provider and DeepSeek key derivation.

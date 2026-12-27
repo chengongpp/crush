@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/charmbracelet/crush/internal/search"
 )
 
 //go:embed web_fetch.md.tpl
@@ -40,9 +41,13 @@ func webFetchDescription(readers []string) string {
 // NewWebFetchTool creates a simple web fetch tool for subagents (no permissions needed).
 // readers names the tools the subagent can read a saved page with; without
 // any, large pages are truncated inline instead of saved to a file.
-func NewWebFetchTool(workingDir string, client *http.Client, readers []string) fantasy.AgentTool {
+func NewWebFetchTool(workingDir string, client *http.Client, readers []string, providerConfigs ...search.Config) fantasy.AgentTool {
 	if client == nil {
 		client = DefaultHTTPClient(30 * time.Second)
+	}
+	providerConfig := search.Config{}
+	if len(providerConfigs) > 0 {
+		providerConfig = providerConfigs[0]
 	}
 
 	return fantasy.NewParallelAgentTool(
@@ -53,7 +58,7 @@ func NewWebFetchTool(workingDir string, client *http.Client, readers []string) f
 				return fantasy.NewTextErrorResponse("url is required"), nil
 			}
 
-			content, err := FetchURLAndConvert(ctx, client, params.URL)
+			content, err := FetchURLWithProvider(ctx, client, params.URL, providerConfig)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to fetch URL: %s", err)), nil
 			}
