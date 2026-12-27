@@ -23,6 +23,7 @@ const (
 	WakeCron           WakeReason = "cron"
 	WakeSelfReminder   WakeReason = "self_reminder"
 	WakeBackgroundTask WakeReason = "background_task"
+	WakeInbox          WakeReason = "inbox"
 	WakePeer           WakeReason = "peer"
 )
 
@@ -33,6 +34,7 @@ var wakeReasonOrder = []WakeReason{
 	WakeCron,
 	WakeSelfReminder,
 	WakeBackgroundTask,
+	WakeInbox,
 	WakePeer,
 }
 

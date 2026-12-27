@@ -343,9 +343,68 @@ CREATE TABLE IF NOT EXISTS bot_projects (
 	name TEXT NOT NULL,
 	last_active_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bot_inbox_messages (
+	id TEXT PRIMARY KEY,
+	dedup_key TEXT NOT NULL DEFAULT '',
+	direction TEXT NOT NULL DEFAULT 'inbound',
+	source TEXT NOT NULL DEFAULT '',
+	sender TEXT NOT NULL DEFAULT '',
+	sender_kind TEXT NOT NULL DEFAULT 'system',
+	recipient TEXT NOT NULL DEFAULT '',
+	reply_to_url TEXT NOT NULL DEFAULT '',
+	thread_id TEXT NOT NULL DEFAULT '',
+	subject TEXT NOT NULL DEFAULT '',
+	body TEXT NOT NULL DEFAULT '',
+	priority TEXT NOT NULL DEFAULT 'normal',
+	status TEXT NOT NULL DEFAULT 'unread',
+	space_id TEXT NOT NULL DEFAULT '',
+	metadata_json TEXT NOT NULL DEFAULT '{}',
+	wake_bot INTEGER NOT NULL DEFAULT 1,
+	handled_note TEXT NOT NULL DEFAULT '',
+	suspicious INTEGER NOT NULL DEFAULT 0,
+	trust_status TEXT NOT NULL DEFAULT '',
+	verified_key_label TEXT NOT NULL DEFAULT '',
+	verified_fingerprint TEXT NOT NULL DEFAULT '',
+	created_at_ms INTEGER NOT NULL,
+	read_at_ms INTEGER NOT NULL DEFAULT 0,
+	updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_inbox_status_created
+	ON bot_inbox_messages(status, created_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_inbox_source_created
+	ON bot_inbox_messages(source, created_at_ms DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_inbox_dedup
+	ON bot_inbox_messages(source, dedup_key)
+	WHERE dedup_key != '';
+
+CREATE TABLE IF NOT EXISTS bot_pgp_trusted_keys (
+	id TEXT PRIMARY KEY,
+	label TEXT NOT NULL DEFAULT '',
+	fingerprint TEXT NOT NULL UNIQUE,
+	key_id TEXT NOT NULL DEFAULT '',
+	user_ids_json TEXT NOT NULL DEFAULT '[]',
+	armored_public_key TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at_ms INTEGER NOT NULL,
+	updated_at_ms INTEGER NOT NULL
+);
 `
 	if _, err := s.db.ExecContext(ctx, ddl); err != nil {
 		return err
+	}
+	// Idempotent column upgrades for existing bot.sqlite databases created prior to PGP inbox verification.
+	for _, alter := range []string{
+		`ALTER TABLE bot_inbox_messages ADD COLUMN suspicious INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE bot_inbox_messages ADD COLUMN trust_status TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE bot_inbox_messages ADD COLUMN verified_key_label TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE bot_inbox_messages ADD COLUMN verified_fingerprint TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := s.db.ExecContext(ctx, alter); err != nil {
+			if !containsFold(err.Error(), "duplicate column") {
+				return err
+			}
+		}
 	}
 	_, err := s.db.ExecContext(
 		ctx,

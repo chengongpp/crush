@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/crush/internal/backend"
 	"github.com/charmbracelet/crush/internal/bot"
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/webui"
 )
 
 // maxUnixSocketPathLen is the maximum length of a Unix domain socket
@@ -310,6 +311,10 @@ func (s *Server) installHandler() {
 	}
 	mux.HandleFunc("GET /v1/docs/", c.handleDocsIndex)
 	mux.HandleFunc("GET /v1/docs/openapi.json", c.handleDocsSpec)
+	// Keep unknown GET /v1/... routes under a non-public pattern so authHandler
+	// enforces authentication instead of falling through to the public Web UI.
+	mux.HandleFunc("GET /v1/", http.NotFound)
+	mux.Handle("GET /", webui.Handler())
 	// http.Server.Shutdown waits for active requests without ever
 	// cancelling them, so requests derive from a context Shutdown can
 	// cancel itself.

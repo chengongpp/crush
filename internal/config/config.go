@@ -1273,15 +1273,26 @@ type Config struct {
 	Agents map[string]Agent `json:"-"`
 }
 
+// BotPeerConfig configures a remote peer Crush Bot for Bot-to-Bot inbox messaging.
+type BotPeerConfig struct {
+	URL     string            `json:"url" jsonschema:"description=Base HTTP/HTTPS URL of the peer Crush Bot server"`
+	Token   string            `json:"token,omitempty" jsonschema:"description=Optional Bearer token sent when delivering inbox mail to this peer"`
+	Headers map[string]string `json:"headers,omitempty" jsonschema:"description=Optional extra HTTP headers for peer delivery"`
+}
+
 // BotConfig holds configuration for Crush's Bunny-style Bot Coordinator mode.
 type BotConfig struct {
-	Enabled              bool   `json:"enabled,omitempty" jsonschema:"description=Enable bot coordinator mode"`
-	HomeDir              string `json:"home_dir,omitempty" jsonschema:"description=Directory for bot data, spaces, memory, and backups"`
-	MemoryEnabled        bool   `json:"memory_enabled,omitempty" jsonschema:"description=Enable isolated long-term MEMORY.md and remember tool"`
-	HelperAgents         *bool  `json:"helper_agents,omitempty" jsonschema:"description=Enable read-only explore/verifier helper sub-agents (default true)"`
-	VerdictGate          bool   `json:"verdict_gate,omitempty" jsonschema:"description=Require async review verdict claim before closing gated tasks"`
-	ReviewChecks         *bool  `json:"review_checks,omitempty" jsonschema:"description=Enable typed done_when file verification checks on task reports (default true)"`
-	MaxActiveAssignments int    `json:"max_active_assignments,omitempty" jsonschema:"description=Maximum concurrent delegated tasks (default 20)"`
+	Enabled              bool                     `json:"enabled,omitempty" jsonschema:"description=Enable bot coordinator mode"`
+	Name                 string                   `json:"name,omitempty" jsonschema:"description=Display identity of this Bot when exchanging peer mail"`
+	SelfURL              string                   `json:"self_url,omitempty" jsonschema:"description=Reachable base URL advertised as reply_to_url in peer mail"`
+	HomeDir              string                   `json:"home_dir,omitempty" jsonschema:"description=Directory for bot data, spaces, memory, and backups"`
+	MemoryEnabled        bool                     `json:"memory_enabled,omitempty" jsonschema:"description=Enable isolated long-term MEMORY.md and remember tool"`
+	HelperAgents         *bool                    `json:"helper_agents,omitempty" jsonschema:"description=Enable read-only explore/verifier helper sub-agents (default true)"`
+	VerdictGate          bool                     `json:"verdict_gate,omitempty" jsonschema:"description=Require async review verdict claim before closing gated tasks"`
+	ReviewChecks         *bool                    `json:"review_checks,omitempty" jsonschema:"description=Enable typed done_when file verification checks on task reports (default true)"`
+	MaxActiveAssignments int                      `json:"max_active_assignments,omitempty" jsonschema:"description=Maximum concurrent delegated tasks (default 20)"`
+	Peers                map[string]BotPeerConfig `json:"peers,omitempty" jsonschema:"description=Named peer Crush Bots reachable via inbox_send_peer"`
+	TrustedPGPKeys       map[string]string        `json:"trusted_pgp_keys,omitempty" jsonschema:"description=Optional map of label to ASCII-armored OpenPGP public key trusted for inbound inbox signature verification"`
 }
 
 // HelperAgentsEnabled returns whether read-only helper sub-agents are enabled (default true).

@@ -38,18 +38,23 @@ var backgroundRetryDelays = []time.Duration{
 
 // Options configures the Bot Coordinator service.
 type Options struct {
+	Name                 string
+	SelfURL              string
 	HomeDir              string
 	MemoryEnabled        bool
 	HelperAgents         bool
 	VerdictGate          bool
 	ReviewChecks         bool
 	MaxActiveAssignments int
+	Peers                map[string]PeerConfig
+	TrustedPGPKeys       map[string]string
 	// ModelProvider overrides how the coordinator resolves its LLM (used in tests).
 	ModelProvider func(ctx context.Context) (agent.Model, error)
 }
 
 // StatusSnapshot reports live diagnostics of the Bot Coordinator and its context state.
 type StatusSnapshot struct {
+	BotName            string                      `json:"bot_name,omitempty"`
 	MainSessionID      string                      `json:"main_session_id"`
 	SegmentID          string                      `json:"segment_id"`
 	SegmentStartedAtMs int64                       `json:"segment_started_at_ms"`
@@ -62,6 +67,7 @@ type StatusSnapshot struct {
 	SpacesCount        int                         `json:"spaces_count"`
 	OpenTasksCount     int                         `json:"open_tasks_count"`
 	ActiveLedgerCount  int                         `json:"active_ledger_count"`
+	UnreadInboxCount   int                         `json:"unread_inbox_count"`
 	MemoryEnabled      bool                        `json:"memory_enabled"`
 	HelperAgents       bool                        `json:"helper_agents"`
 	VerdictGate        bool                        `json:"verdict_gate"`
@@ -131,6 +137,7 @@ type Service struct {
 	pendingTurns       []queuedTurn
 	steerQueue         []queuedTurn
 	batchedReports     []TaskReportEvent
+	batchedInbox       []store.InboxMessage
 
 	// Background compaction state.
 	compactMu          sync.Mutex
@@ -143,6 +150,9 @@ type Service struct {
 	// Blocking ask_user registry.
 	askMu    sync.Mutex
 	askWaits map[string]*pendingQuestionWaiter
+
+	// Per-Bot OpenPGP keypair file synchronization.
+	pgpMu sync.RWMutex
 }
 
 // NewService creates and initializes the Bot Coordinator service.
@@ -195,6 +205,7 @@ func NewService(ctx context.Context, b *backend.Backend, opts Options) (*Service
 		slog.Warn("Bot assignment startup recovery encountered errors", "error", err)
 	}
 
+	s.seedConfiguredTrustedKeys(ctx)
 	s.startScheduleTicker()
 	return s, nil
 }
@@ -479,12 +490,15 @@ func (s *Service) triggerDrain() {
 		s.turnCancel = nil
 		hasMore := len(s.pendingTurns) > 0
 		hasReports := len(s.batchedReports) > 0
+		hasInbox := len(s.batchedInbox) > 0
 		s.stateMu.Unlock()
 
 		if hasMore {
 			s.triggerDrain()
 		} else if hasReports {
 			s.flushBatchedReports()
+		} else if hasInbox {
+			s.flushBatchedInbox()
 		}
 	}()
 }
@@ -1670,6 +1684,7 @@ func (s *Service) Status(ctx context.Context) StatusSnapshot {
 	spaces, _ := s.store.ListSpaces(ctx)
 	tasks, _ := s.store.ListTasks(ctx, "")
 	ledger, _ := s.store.ListWorkingStateEntries(ctx)
+	unreadInbox, _ := s.store.CountUnreadInbox(ctx)
 
 	openTasks := 0
 	for _, t := range tasks {
@@ -1707,6 +1722,7 @@ func (s *Service) Status(ctx context.Context) StatusSnapshot {
 	layers := botctx.SplitTurnStateLayers(sysNoMem, memBlock, active, prefixLen)
 
 	return StatusSnapshot{
+		BotName:            s.BotIdentity(),
 		MainSessionID:      sid,
 		SegmentID:          segID,
 		SegmentStartedAtMs: segStart,
@@ -1719,6 +1735,7 @@ func (s *Service) Status(ctx context.Context) StatusSnapshot {
 		SpacesCount:        len(spaces),
 		OpenTasksCount:     openTasks,
 		ActiveLedgerCount:  activeLedger,
+		UnreadInboxCount:   unreadInbox,
 		MemoryEnabled:      s.opts.MemoryEnabled,
 		HelperAgents:       s.opts.HelperAgents,
 		VerdictGate:        s.opts.VerdictGate,
@@ -1921,7 +1938,7 @@ func (s *Service) fireDueSchedules() {
 
 func (s *Service) publishEvent(ev Event) {
 	switch ev.Type {
-	case EventTurnFinish, EventUserBubble, EventAskUser:
+	case EventTurnFinish, EventUserBubble, EventAskUser, EventInboxUpdate:
 		s.events.PublishMustDeliver(s.ctx, pubsub.CreatedEvent, ev)
 	default:
 		s.events.Publish(pubsub.CreatedEvent, ev)

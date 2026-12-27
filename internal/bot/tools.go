@@ -53,6 +53,11 @@ func (s *Service) buildCoordinatorTools(ts *turnToolState) []fantasy.AgentTool {
 		s.newCronUpdateTool(),
 		s.newCronDeleteTool(),
 		s.newSelfReminderTool(),
+		s.newInboxListTool(),
+		s.newInboxReadTool(),
+		s.newInboxUpdateTool(),
+		s.newInboxSendPeerTool(),
+		s.newInboxPeersTool(),
 		s.newAskUserTool(ts),
 	}
 	if s.opts.VerdictGate {
@@ -935,7 +940,193 @@ func (s *Service) newSelfReminderTool() fantasy.AgentTool {
 	)
 }
 
-// --- 8. ask_user, remember, and read-only helper task ---
+// --- 8. Inbox & Peer-Bot Messaging Tools ---
+
+// agentInboxMessage is the strictly sanitized inbox view exposed to the LLM agent.
+// It intentionally omits all PGP verification metadata (trust_status, fingerprints,
+// key labels, signatures) and exposes ONLY the system-decided boolean Suspicious flag.
+type agentInboxMessage struct {
+	ID          string               `json:"id"`
+	Direction   store.InboxDirection `json:"direction"`
+	Source      string               `json:"source"`
+	Sender      string               `json:"sender"`
+	SenderKind  store.InboxSenderKind `json:"sender_kind"`
+	Recipient   string               `json:"recipient,omitempty"`
+	ReplyToURL  string               `json:"reply_to_url,omitempty"`
+	ThreadID    string               `json:"thread_id,omitempty"`
+	Subject     string               `json:"subject"`
+	Body        string               `json:"body"`
+	Priority    store.InboxPriority  `json:"priority"`
+	Status      store.InboxStatus    `json:"status"`
+	SpaceID     string               `json:"space_id,omitempty"`
+	Metadata    map[string]string    `json:"metadata,omitempty"`
+	HandledNote string               `json:"handled_note,omitempty"`
+	Suspicious  bool                 `json:"suspicious"`
+	CreatedAtMs int64                `json:"created_at_ms"`
+	ReadAtMs    int64                `json:"read_at_ms,omitempty"`
+	UpdatedAtMs int64                `json:"updated_at_ms"`
+}
+
+func sanitizeInboxForAgent(m store.InboxMessage) agentInboxMessage {
+	var cleanMeta map[string]string
+	if len(m.Metadata) > 0 {
+		for k, v := range m.Metadata {
+			if isPGPInternalKey(k) {
+				continue
+			}
+			if cleanMeta == nil {
+				cleanMeta = make(map[string]string, len(m.Metadata))
+			}
+			cleanMeta[k] = v
+		}
+	}
+	return agentInboxMessage{
+		ID:          m.ID,
+		Direction:   m.Direction,
+		Source:      m.Source,
+		Sender:      m.Sender,
+		SenderKind:  m.SenderKind,
+		Recipient:   m.Recipient,
+		ReplyToURL:  m.ReplyToURL,
+		ThreadID:    m.ThreadID,
+		Subject:     m.Subject,
+		Body:        m.Body,
+		Priority:    m.Priority,
+		Status:      m.Status,
+		SpaceID:     m.SpaceID,
+		Metadata:    cleanMeta,
+		HandledNote: m.HandledNote,
+		Suspicious:  m.Suspicious,
+		CreatedAtMs: m.CreatedAtMs,
+		ReadAtMs:    m.ReadAtMs,
+		UpdatedAtMs: m.UpdatedAtMs,
+	}
+}
+
+func sanitizeInboxListForAgent(items []store.InboxMessage) []agentInboxMessage {
+	out := make([]agentInboxMessage, 0, len(items))
+	for _, m := range items {
+		out = append(out, sanitizeInboxForAgent(m))
+	}
+	return out
+}
+
+type inboxListParams struct {
+	Status    string `json:"status,omitempty" description:"Filter by status: unread, read, actioned, archived."`
+	Source    string `json:"source,omitempty" description:"Filter by source system (e.g. inmail, peer_bot, github)."`
+	Direction string `json:"direction,omitempty" description:"Filter by direction: inbound or outbound."`
+	ThreadID  string `json:"thread_id,omitempty" description:"Filter by thread_id."`
+	Limit     int    `json:"limit,omitempty" description:"Maximum items to return (default 30)."`
+}
+
+func (s *Service) newInboxListTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(
+		"inbox_list",
+		"List messages in Bot's inbox (inbound mail from external systems or peer Bots, and outbound peer mail).",
+		func(ctx context.Context, params inboxListParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			limit := params.Limit
+			if limit <= 0 || limit > 100 {
+				limit = 30
+			}
+			items, err := s.store.ListInboxMessages(ctx, store.InboxListOptions{
+				Direction: params.Direction,
+				Source:    params.Source,
+				Status:    params.Status,
+				ThreadID:  params.ThreadID,
+				Limit:     limit,
+			})
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			return jsonToolResponse(sanitizeInboxListForAgent(items)), nil
+		},
+	)
+}
+
+func (s *Service) newInboxReadTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(
+		"inbox_read",
+		"Read full details of one inbox message by ID and mark it read if currently unread.",
+		func(ctx context.Context, params idOnlyParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			msg, err := s.store.GetInboxMessage(ctx, params.ID)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			if msg == nil {
+				return fantasy.NewTextErrorResponse("inbox message not found"), nil
+			}
+			if msg.Status == store.InboxStatusUnread {
+				if updated, err := s.UpdateInbox(ctx, msg.ID, store.InboxStatusRead, nil, nil); err == nil {
+					msg = &updated
+				}
+			}
+			return jsonToolResponse(sanitizeInboxForAgent(*msg)), nil
+		},
+	)
+}
+
+type inboxUpdateParams struct {
+	ID          string  `json:"id" description:"Inbox message ID."`
+	Status      string  `json:"status" description:"New status: unread, read, actioned, or archived."`
+	HandledNote *string `json:"handled_note,omitempty" description:"Brief note describing what action was taken."`
+	SpaceID     *string `json:"space_id,omitempty" description:"Optional linked task space ID."`
+}
+
+func (s *Service) newInboxUpdateTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(
+		"inbox_update",
+		"Update an inbox message's triage status (read, actioned, archived), resolution note, or linked space.",
+		func(ctx context.Context, params inboxUpdateParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			updated, err := s.UpdateInbox(ctx, params.ID, store.InboxStatus(params.Status), params.HandledNote, params.SpaceID)
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			return jsonToolResponse(sanitizeInboxForAgent(updated)), nil
+		},
+	)
+}
+
+type inboxSendPeerParams struct {
+	Peer     string `json:"peer" description:"Configured peer Bot name (from inbox_peers) or direct http(s):// URL (e.g. reply_to_url)."`
+	Subject  string `json:"subject" description:"Concise message subject."`
+	Body     string `json:"body" description:"Message content in Markdown."`
+	ThreadID string `json:"thread_id,omitempty" description:"Thread ID to keep a multi-turn Bot-to-Bot conversation grouped."`
+	Priority string `json:"priority,omitempty" description:"low, normal (default), high, or urgent."`
+	SpaceID  string `json:"space_id,omitempty" description:"Optional local space ID associated with this thread."`
+}
+
+func (s *Service) newInboxSendPeerTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(
+		"inbox_send_peer",
+		"Send a message to another Crush Bot's inbox (by configured peer name or reply_to_url) and record an outbound copy in this Bot's inbox.",
+		func(ctx context.Context, params inboxSendPeerParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			sent, err := s.SendPeerInbox(ctx, SendPeerInboxInput{
+				Peer:     params.Peer,
+				Subject:  params.Subject,
+				Body:     params.Body,
+				ThreadID: params.ThreadID,
+				Priority: params.Priority,
+				SpaceID:  params.SpaceID,
+			})
+			if err != nil {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			return jsonToolResponse(sanitizeInboxForAgent(sent)), nil
+		},
+	)
+}
+
+func (s *Service) newInboxPeersTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(
+		"inbox_peers",
+		"List configured peer Crush Bots that this Bot can message via inbox_send_peer.",
+		func(_ context.Context, _ emptyParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return jsonToolResponse(s.ListPeers()), nil
+		},
+	)
+}
+
+// --- 9. ask_user, remember, and read-only helper task ---
 
 type askUserParams struct {
 	Question string   `json:"question" description:"Clear question requiring the user's decision or consent."`

@@ -19,6 +19,7 @@ const (
 	EventContextReset     EventType = "context_reset"
 	EventSpaceUpdate      EventType = "space_update"
 	EventLedgerUpdate     EventType = "ledger_update"
+	EventInboxUpdate      EventType = "inbox_update"
 )
 
 // Event is emitted on the Bot service event broker for SSE clients and UIs.
@@ -48,6 +49,9 @@ type Event struct {
 
 	// EventAskUser fields.
 	Question *PendingQuestion `json:"question,omitempty"`
+
+	// EventInboxUpdate fields.
+	Inbox *store.InboxMessage `json:"inbox,omitempty"`
 
 	// EventCompaction / EventEmergencyRebuild / EventContextReset fields.
 	SegmentID    string `json:"segment_id,omitempty"`

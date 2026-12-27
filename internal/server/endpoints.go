@@ -1331,5 +1331,93 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			QueryParam("limit", "Maximum hits").
 			Fails(500, 503).
 			Handle(c.handleGetBotSearch),
+
+		apigen.Get("/v1/bot/inbox").
+			Summary("List Bot inbox messages (inbound from systems/peer bots and outbound peer mail)").
+			Tags("bot").
+			QueryParam("direction", "Optional direction filter: inbound or outbound").
+			QueryParam("source", "Optional source system filter").
+			QueryParam("status", "Optional status filter: unread, read, actioned, archived").
+			QueryParam("thread_id", "Optional thread ID filter").
+			QueryParam("limit", "Maximum items to return").
+			Fails(500, 503).
+			Handle(c.handleGetBotInbox),
+
+		apigen.Post("/v1/bot/inbox").
+			Summary("Deliver an inbound message to Bot's inbox from an external system, peer Bot, or human").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotInbox),
+
+		apigen.Get("/v1/bot/inbox/peers").
+			Summary("List configured peer Crush Bots for Bot-to-Bot inbox messaging").
+			Tags("bot").
+			Fails(503).
+			Handle(c.handleGetBotInboxPeers),
+
+		apigen.Post("/v1/bot/inbox/send").
+			Summary("Send an outbound inbox message from this Bot to a peer Crush Bot").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotInboxSend),
+
+		apigen.Get("/v1/bot/inbox/pgp").
+			Summary("Get Bot's public OpenPGP identity and trusted sender PGP keyring").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handleGetBotInboxPGP),
+
+		apigen.Post("/v1/bot/inbox/pgp/generate").
+			Summary("Generate or rotate this Bot's OpenPGP signing keypair").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotInboxPGPGenerate),
+
+		apigen.Delete("/v1/bot/inbox/pgp/key").
+			Summary("Delete this Bot's own OpenPGP signing keypair").
+			Tags("bot").
+			Fails(500, 503).
+			Handle(c.handleDeleteBotInboxPGPKey),
+
+		apigen.Post("/v1/bot/inbox/pgp/trusted").
+			Summary("Import a trusted sender's ASCII-armored OpenPGP public key").
+			Tags("bot").
+			Fails(400, 500, 503).
+			Handle(c.handlePostBotInboxPGPTrusted),
+
+		apigen.Put("/v1/bot/inbox/pgp/trusted/{kid}").
+			Summary("Update a trusted PGP key's label or enabled state").
+			Tags("bot").
+			PathParam("kid", "Trusted PGP Key ID").
+			Fails(400, 404, 500, 503).
+			Handle(c.handlePutBotInboxPGPTrusted),
+
+		apigen.Delete("/v1/bot/inbox/pgp/trusted/{kid}").
+			Summary("Remove a trusted PGP key from this Bot's inbox keyring").
+			Tags("bot").
+			PathParam("kid", "Trusted PGP Key ID").
+			Fails(404, 500, 503).
+			Handle(c.handleDeleteBotInboxPGPTrusted),
+
+		apigen.Get("/v1/bot/inbox/{mid}").
+			Summary("Get a single Bot inbox message by ID").
+			Tags("bot").
+			PathParam("mid", "Inbox message ID").
+			Fails(404, 500, 503).
+			Handle(c.handleGetBotInboxItem),
+
+		apigen.Put("/v1/bot/inbox/{mid}").
+			Summary("Update a Bot inbox message's triage status, note, or linked space").
+			Tags("bot").
+			PathParam("mid", "Inbox message ID").
+			Fails(400, 404, 500, 503).
+			Handle(c.handlePutBotInboxItem),
+
+		apigen.Delete("/v1/bot/inbox/{mid}").
+			Summary("Delete a Bot inbox message by ID").
+			Tags("bot").
+			PathParam("mid", "Inbox message ID").
+			Fails(404, 500, 503).
+			Handle(c.handleDeleteBotInboxItem),
 	}
 }

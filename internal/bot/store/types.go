@@ -287,3 +287,95 @@ type ProjectEntry struct {
 	Name           string `json:"name"`
 	LastActiveAtMs int64  `json:"last_active_at_ms"`
 }
+
+// InboxDirection distinguishes inbound messages delivered to this Bot from
+// outbound messages this Bot sent to peer Bots.
+type InboxDirection string
+
+const (
+	InboxDirectionInbound  InboxDirection = "inbound"
+	InboxDirectionOutbound InboxDirection = "outbound"
+)
+
+// InboxSenderKind identifies what kind of actor sent an inbox message.
+type InboxSenderKind string
+
+const (
+	InboxSenderSystem InboxSenderKind = "system"
+	InboxSenderBot    InboxSenderKind = "bot"
+	InboxSenderHuman  InboxSenderKind = "human"
+)
+
+// InboxPriority ranks urgency of an inbox message.
+type InboxPriority string
+
+const (
+	InboxPriorityLow    InboxPriority = "low"
+	InboxPriorityNormal InboxPriority = "normal"
+	InboxPriorityHigh   InboxPriority = "high"
+	InboxPriorityUrgent InboxPriority = "urgent"
+)
+
+// InboxStatus tracks triage state of an inbox message.
+type InboxStatus string
+
+const (
+	InboxStatusUnread   InboxStatus = "unread"
+	InboxStatusRead     InboxStatus = "read"
+	InboxStatusActioned InboxStatus = "actioned"
+	InboxStatusArchived InboxStatus = "archived"
+)
+
+// InboxTrustStatus records the system-verified authenticity state of an inbox message.
+// NOTE: This metadata is strictly for human auditing in CrushDroid/API and must NEVER
+// be exposed to the LLM agent context (which only sees the boolean Suspicious flag).
+type InboxTrustStatus string
+
+const (
+	InboxTrustTrusted   InboxTrustStatus = "trusted"   // inbound verified by an enabled trusted PGP key
+	InboxTrustUnsigned  InboxTrustStatus = "unsigned"  // inbound without PGP signature (suspicious)
+	InboxTrustUntrusted InboxTrustStatus = "untrusted" // inbound signed by unknown/disabled key (suspicious)
+	InboxTrustInvalid   InboxTrustStatus = "invalid"   // inbound signature verification failed (suspicious)
+	InboxTrustSigned    InboxTrustStatus = "signed"    // outbound signed by this Bot's own PGP key
+)
+
+// InboxMessage represents a persisted inbound or outbound mail item in Bot's inbox.
+type InboxMessage struct {
+	ID                  string            `json:"id"`
+	DedupKey            string            `json:"dedup_key,omitempty"`
+	Direction           InboxDirection    `json:"direction"`
+	Source              string            `json:"source"`
+	Sender              string            `json:"sender"`
+	SenderKind          InboxSenderKind   `json:"sender_kind"`
+	Recipient           string            `json:"recipient,omitempty"`
+	ReplyToURL          string            `json:"reply_to_url,omitempty"`
+	ThreadID            string            `json:"thread_id,omitempty"`
+	Subject             string            `json:"subject"`
+	Body                string            `json:"body"`
+	Priority            InboxPriority     `json:"priority"`
+	Status              InboxStatus       `json:"status"`
+	SpaceID             string            `json:"space_id,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	WakeBot             bool              `json:"wake_bot"`
+	HandledNote         string            `json:"handled_note,omitempty"`
+	Suspicious          bool              `json:"suspicious"`
+	TrustStatus         InboxTrustStatus  `json:"trust_status,omitempty"`
+	VerifiedKeyLabel    string            `json:"verified_key_label,omitempty"`
+	VerifiedFingerprint string            `json:"verified_fingerprint,omitempty"`
+	CreatedAtMs         int64             `json:"created_at_ms"`
+	ReadAtMs            int64             `json:"read_at_ms,omitempty"`
+	UpdatedAtMs         int64             `json:"updated_at_ms"`
+}
+
+// PGPTrustedKey is a trusted sender's OpenPGP public key configured for this Bot's inbox.
+type PGPTrustedKey struct {
+	ID               string   `json:"id"`
+	Label            string   `json:"label"`
+	Fingerprint      string   `json:"fingerprint"`
+	KeyID            string   `json:"key_id"`
+	UserIDs          []string `json:"user_ids,omitempty"`
+	ArmoredPublicKey string   `json:"armored_public_key"`
+	Enabled          bool     `json:"enabled"`
+	CreatedAtMs      int64    `json:"created_at_ms"`
+	UpdatedAtMs      int64    `json:"updated_at_ms"`
+}

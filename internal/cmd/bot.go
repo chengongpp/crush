@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/crush/internal/bot"
 	"github.com/charmbracelet/crush/internal/client"
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/env"
 	crushlog "github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/server"
 	"github.com/charmbracelet/x/term"
@@ -27,6 +28,8 @@ import (
 var (
 	botHost         string
 	botAllowedHost  []string
+	botName         string
+	botSelfURL      string
 	botHomeDir      string
 	botMemory       bool
 	botHelperAgents bool
@@ -38,6 +41,8 @@ var (
 func init() {
 	botCmd.PersistentFlags().StringVarP(&botHost, "host", "H", server.DefaultHost(), "Bot server host (HTTP, TCP or Unix socket)")
 	botCmd.Flags().StringArrayVar(&botAllowedHost, "allow-host", nil, "Additional Host header value accepted over TCP (repeatable)")
+	botCmd.Flags().StringVar(&botName, "name", "", "Display identity of this Bot when exchanging peer mail")
+	botCmd.Flags().StringVar(&botSelfURL, "self-url", "", "Reachable HTTP/HTTPS base URL advertised as reply_to_url in peer mail")
 	botCmd.Flags().StringVar(&botHomeDir, "bot-dir", "", "Directory for Bot data, spaces, memory, and backups (defaults to <globalDataDir>/bot)")
 	botCmd.Flags().BoolVar(&botMemory, "memory", false, "Enable Bot isolated long-term MEMORY.md and remember tool")
 	botCmd.Flags().BoolVar(&botHelperAgents, "helper-agents", true, "Enable read-only explore/verifier helper sub-agents")
@@ -53,6 +58,7 @@ func init() {
 		botSpacesCmd,
 		botTasksCmd,
 		botLedgerCmd,
+		botInboxCmd,
 	)
 	rootCmd.AddCommand(botCmd)
 }
@@ -81,6 +87,8 @@ Usage:
   crush bot reset --host http://127.0.0.1:8080
 `,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		token, tokenSet := takeServerToken()
+
 		dataDir, err := cmd.Flags().GetString("data-dir")
 		if err != nil {
 			return fmt.Errorf("failed to get data directory: %w", err)
@@ -113,6 +121,19 @@ Usage:
 		srv := server.NewServer(cfg, hostURL.Scheme, hostURL.Host)
 		srv.AllowHosts(botAllowedHost...)
 		srv.SetLogger(slog.Default())
+		if server.IsTCP(hostURL) {
+			_, inConfig := env.Lookup(cfg.Config().Env, config.ServerTokenEnv)
+			switch {
+			case tokenSet:
+				if err := srv.RequireToken(token); err != nil {
+					return fmt.Errorf("invalid %s: %w", config.ServerTokenEnv, err)
+				}
+			case inConfig:
+				return fmt.Errorf("set %s in the environment, not in the Crush config", config.ServerTokenEnv)
+			default:
+				slog.Warn("Anyone who can connect can run commands as you; set " + config.ServerTokenEnv + " to require a token")
+			}
+		}
 		srv.DisableIdleShutdown()
 		srv.DisableWorkspaceAutoClose()
 
@@ -131,6 +152,9 @@ Usage:
 			"helper_agents", opts.HelperAgents,
 			"verdict_gate", opts.VerdictGate,
 		)
+		if server.IsTCP(hostURL) {
+			slog.Info("Embedded Web UI available", "url", "http://"+hostURL.Host+"/")
+		}
 
 		errch := make(chan error, 1)
 		go func() {
@@ -162,14 +186,24 @@ Usage:
 }
 
 func resolveBotOptions(cmd *cobra.Command, cfg *config.Config) bot.Options {
+	name := botName
+	selfURL := botSelfURL
 	homeDir := botHomeDir
 	memEnabled := botMemory
 	helperAgents := botHelperAgents
 	verdictGate := botVerdictGate
 	reviewChecks := botReviewChecks
 	maxTasks := botMaxTasks
+	var peers map[string]bot.PeerConfig
+	var trustedPGP map[string]string
 
 	if cfg != nil && cfg.Bot != nil {
+		if !cmd.Flags().Changed("name") && cfg.Bot.Name != "" {
+			name = cfg.Bot.Name
+		}
+		if !cmd.Flags().Changed("self-url") && cfg.Bot.SelfURL != "" {
+			selfURL = cfg.Bot.SelfURL
+		}
 		if !cmd.Flags().Changed("bot-dir") && cfg.Bot.HomeDir != "" {
 			homeDir = cfg.Bot.HomeDir
 		}
@@ -188,17 +222,40 @@ func resolveBotOptions(cmd *cobra.Command, cfg *config.Config) bot.Options {
 		if !cmd.Flags().Changed("max-tasks") && cfg.Bot.MaxActiveAssignments > 0 {
 			maxTasks = cfg.Bot.MaxActiveAssignments
 		}
+		if len(cfg.Bot.Peers) > 0 {
+			peers = make(map[string]bot.PeerConfig, len(cfg.Bot.Peers))
+			for k, p := range cfg.Bot.Peers {
+				peers[k] = bot.PeerConfig{
+					URL:     p.URL,
+					Token:   p.Token,
+					Headers: p.Headers,
+				}
+			}
+		}
+		if len(cfg.Bot.TrustedPGPKeys) > 0 {
+			trustedPGP = make(map[string]string, len(cfg.Bot.TrustedPGPKeys))
+			for k, v := range cfg.Bot.TrustedPGPKeys {
+				trustedPGP[k] = v
+			}
+		}
+	}
+	if selfURL == "" && (strings.HasPrefix(botHost, "http://") || strings.HasPrefix(botHost, "https://")) {
+		selfURL = strings.TrimRight(botHost, "/")
 	}
 	if homeDir == "" {
 		homeDir = filepath.Join(config.GlobalWorkspaceDir(), "bot")
 	}
 	return bot.Options{
+		Name:                 name,
+		SelfURL:              selfURL,
 		HomeDir:              homeDir,
 		MemoryEnabled:        memEnabled,
 		HelperAgents:         helperAgents,
 		VerdictGate:          verdictGate,
 		ReviewChecks:         reviewChecks,
 		MaxActiveAssignments: maxTasks,
+		Peers:                peers,
+		TrustedPGPKeys:       trustedPGP,
 	}
 }
 
@@ -252,6 +309,14 @@ var botLedgerCmd = &cobra.Command{
 	},
 }
 
+var botInboxCmd = &cobra.Command{
+	Use:   "inbox",
+	Short: "List Bot inbox messages",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return botHTTPGetAndPrint(cmd.Context(), "/v1/bot/inbox")
+	},
+}
+
 var botSendCmd = &cobra.Command{
 	Use:   "send <message>",
 	Short: "Send a message to the Bot Coordinator and stream its reply bubbles",
@@ -271,6 +336,7 @@ var botSendCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		applyBotAuthHeader(sseReq)
 		sseResp, err := httpClient.Do(sseReq)
 		if err != nil {
 			return fmt.Errorf("failed to connect to bot events: %w", err)
@@ -288,6 +354,7 @@ var botSendCmd = &cobra.Command{
 			return err
 		}
 		postReq.Header.Set("Content-Type", "application/json")
+		applyBotAuthHeader(postReq)
 		postResp, err := httpClient.Do(postReq)
 		if err != nil {
 			return fmt.Errorf("failed to send bot message: %w", err)
@@ -338,6 +405,12 @@ func newBotHTTPClient(host string) (*http.Client, string, error) {
 	return c.HTTPClient(), c.BaseURL(), nil
 }
 
+func applyBotAuthHeader(req *http.Request) {
+	if token := strings.TrimSpace(os.Getenv(config.ServerTokenEnv)); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 func botHTTPGetAndPrint(ctx context.Context, path string) error {
 	httpClient, baseURL, err := newBotHTTPClient(botHost)
 	if err != nil {
@@ -347,6 +420,7 @@ func botHTTPGetAndPrint(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	applyBotAuthHeader(req)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
@@ -374,6 +448,7 @@ func botHTTPPostAndPrint(ctx context.Context, path string, payload any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	applyBotAuthHeader(req)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err

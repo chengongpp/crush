@@ -145,4 +145,104 @@ func TestBotServerEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	resp.Body.Close()
+
+	// --- Inbox & Peer-Bot Messaging Tests ---
+
+	// Deliver inbound mail from an external system with wake_bot=false (no mock LLM required).
+	wakeFalse := false
+	inmailPayload, _ := json.Marshal(map[string]any{
+		"dedup_key":   "inmail-001",
+		"source":      "inmail",
+		"sender":      "Alice",
+		"sender_kind": "human",
+		"subject":     "Release checklist",
+		"body":        "Please verify v0.2 artifacts.",
+		"priority":    "high",
+		"wake_bot":    wakeFalse,
+	})
+	resp, err = http.Post(ts.URL+"/v1/bot/inbox", "application/json", bytes.NewReader(inmailPayload))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	var inboxResp struct {
+		Message struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"message"`
+		Created      bool `json:"created"`
+		Deduplicated bool `json:"deduplicated"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&inboxResp))
+	resp.Body.Close()
+	require.True(t, inboxResp.Created)
+	require.False(t, inboxResp.Deduplicated)
+	require.Equal(t, "unread", inboxResp.Message.Status)
+
+	// Duplicate (source, dedup_key) returns 200 OK with deduplicated=true and same ID.
+	resp, err = http.Post(ts.URL+"/v1/bot/inbox", "application/json", bytes.NewReader(inmailPayload))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var dupResp struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+		Created      bool `json:"created"`
+		Deduplicated bool `json:"deduplicated"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&dupResp))
+	resp.Body.Close()
+	require.False(t, dupResp.Created)
+	require.True(t, dupResp.Deduplicated)
+	require.Equal(t, inboxResp.Message.ID, dupResp.Message.ID)
+
+	// PUT /v1/bot/inbox/{mid} marks actioned with handled_note.
+	updateBody, _ := json.Marshal(map[string]any{"status": "actioned", "handled_note": "Checked by human"})
+	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/v1/bot/inbox/"+inboxResp.Message.ID, bytes.NewReader(updateBody))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+
+	// Spin up a second Bot server (Peer Bot B) and test real Bot-to-Bot inbox delivery!
+	srvB := NewServer(cfg, "tcp", "127.0.0.1:0")
+	tsB := httptest.NewServer(srvB.Handler())
+	defer tsB.Close()
+	defer func() { _ = srvB.Shutdown(ctx) }()
+
+	botB, err := bot.NewService(ctx, srvB.Backend(), bot.Options{
+		Name:    "review-bot",
+		SelfURL: tsB.URL,
+		HomeDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	srvB.SetBot(botB)
+
+	// Bot A sends mail directly to Bot B's URL via POST /v1/bot/inbox/send.
+	sendPeerBody, _ := json.Marshal(map[string]any{
+		"peer":     tsB.URL,
+		"subject":  "Cross-bot sync",
+		"body":     "Can you review PR #42?",
+		"priority": "normal",
+		"wake_bot": false,
+	})
+	resp, err = http.Post(ts.URL+"/v1/bot/inbox/send", "application/json", bytes.NewReader(sendPeerBody))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	resp.Body.Close()
+
+	// Verify Bot B received the inbound mail from Bot A!
+	resp, err = http.Get(tsB.URL + "/v1/bot/inbox?direction=inbound")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var peerInbox []struct {
+		Source     string `json:"source"`
+		SenderKind string `json:"sender_kind"`
+		Subject    string `json:"subject"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&peerInbox))
+	resp.Body.Close()
+	require.Len(t, peerInbox, 1)
+	require.Equal(t, "peer_bot", peerInbox[0].Source)
+	require.Equal(t, "bot", peerInbox[0].SenderKind)
+	require.Equal(t, "Cross-bot sync", peerInbox[0].Subject)
 }

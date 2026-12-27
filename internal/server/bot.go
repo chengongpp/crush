@@ -1,9 +1,11 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -509,4 +511,243 @@ func (c *controllerV1) handleGetBotSearch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	jsonEncode(w, hits)
+}
+
+func (c *controllerV1) handleGetBotInbox(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	items, err := b.Store().ListInboxMessages(r.Context(), store.InboxListOptions{
+		Direction: r.URL.Query().Get("direction"),
+		Source:    r.URL.Query().Get("source"),
+		Status:    r.URL.Query().Get("status"),
+		ThreadID:  r.URL.Query().Get("thread_id"),
+		Limit:     limit,
+	})
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonEncode(w, items)
+}
+
+func (c *controllerV1) handlePostBotInbox(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req bot.DeliverInboxInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	msg, created, err := b.DeliverInbox(r.Context(), req)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if created {
+		w.WriteHeader(http.StatusAccepted)
+	}
+	jsonEncode(w, map[string]any{
+		"message":      msg,
+		"created":      created,
+		"deduplicated": !created,
+	})
+}
+
+func (c *controllerV1) handleGetBotInboxItem(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	msg, err := b.Store().GetInboxMessage(r.Context(), r.PathValue("mid"))
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if msg == nil {
+		jsonError(w, http.StatusNotFound, "inbox message not found")
+		return
+	}
+	jsonEncode(w, msg)
+}
+
+func (c *controllerV1) handlePutBotInboxItem(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req struct {
+		Status      string  `json:"status,omitempty"`
+		HandledNote *string `json:"handled_note,omitempty"`
+		SpaceID     *string `json:"space_id,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	updated, err := b.UpdateInbox(r.Context(), r.PathValue("mid"), store.InboxStatus(req.Status), req.HandledNote, req.SpaceID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, "inbox message not found")
+			return
+		}
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	jsonEncode(w, updated)
+}
+
+func (c *controllerV1) handleDeleteBotInboxItem(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	if err := b.DeleteInbox(r.Context(), r.PathValue("mid")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, "inbox message not found")
+			return
+		}
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonEncode(w, map[string]any{"deleted": true})
+}
+
+func (c *controllerV1) handlePostBotInboxSend(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req bot.SendPeerInboxInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	sent, err := b.SendPeerInbox(r.Context(), req)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	jsonEncode(w, sent)
+}
+
+func (c *controllerV1) handleGetBotInboxPeers(w http.ResponseWriter, _ *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	jsonEncode(w, b.ListPeers())
+}
+
+func (c *controllerV1) handleGetBotInboxPGP(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	snap, err := b.GetPGPSettings(r.Context())
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonEncode(w, snap)
+}
+
+func (c *controllerV1) handlePostBotInboxPGPGenerate(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req bot.GeneratePGPInput
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			jsonError(w, http.StatusBadRequest, "failed to decode request")
+			return
+		}
+	}
+	info, err := b.GenerateOwnPGPKey(r.Context(), req)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	jsonEncode(w, info)
+}
+
+func (c *controllerV1) handleDeleteBotInboxPGPKey(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	if err := b.DeleteOwnPGPKey(r.Context()); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonEncode(w, map[string]any{"deleted": true})
+}
+
+func (c *controllerV1) handlePostBotInboxPGPTrusted(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req bot.AddTrustedPGPInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	key, err := b.AddTrustedPGPKey(r.Context(), req)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	jsonEncode(w, key)
+}
+
+func (c *controllerV1) handlePutBotInboxPGPTrusted(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	var req bot.UpdateTrustedPGPInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	updated, err := b.UpdateTrustedPGPKey(r.Context(), r.PathValue("kid"), req)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, "trusted PGP key not found")
+			return
+		}
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	jsonEncode(w, updated)
+}
+
+func (c *controllerV1) handleDeleteBotInboxPGPTrusted(w http.ResponseWriter, r *http.Request) {
+	b := c.requireBot(w)
+	if b == nil {
+		return
+	}
+	if err := b.DeleteTrustedPGPKey(r.Context(), r.PathValue("kid")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, "trusted PGP key not found")
+			return
+		}
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonEncode(w, map[string]any{"deleted": true})
 }

@@ -14,8 +14,10 @@ import (
 const minTokenLen = 16
 
 // publicRoutes are the mux patterns served without a token: the readiness
-// probe, and the API reference, which is the same for every server.
+// probe, the API reference, and the embedded Web UI static frontend (which
+// prompts for the token in the browser and sends it as Bearer on /v1 calls).
 var publicRoutes = map[string]bool{
+	"GET /":                     true,
 	"GET /v1/health":            true,
 	"GET /v1/docs/":             true,
 	"GET /v1/docs/openapi.json": true,

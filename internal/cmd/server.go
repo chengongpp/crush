@@ -173,6 +173,9 @@ started this way does not reap itself or its workspaces when idle.
 			srv.DisableWorkspaceAutoClose()
 		}
 		slog.Info("Starting Crush server...", "addr", addr)
+		if server.IsTCP(hostURL) {
+			slog.Info("Embedded Web UI available", "url", "http://"+hostURL.Host+"/")
+		}
 
 		errch := make(chan error, 1)
 		go func() {
