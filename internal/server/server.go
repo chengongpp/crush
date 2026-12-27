@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/backend"
+	"github.com/charmbracelet/crush/internal/bot"
 	"github.com/charmbracelet/crush/internal/config"
 )
 
@@ -128,6 +129,8 @@ type Server struct {
 	cancelRequests context.CancelFunc
 
 	backend *backend.Backend
+	botMu   sync.RWMutex
+	bot     *bot.Service
 	logger  *slog.Logger
 
 	// selfShutdown runs the shutdown the backend asks for at most once.
@@ -177,6 +180,21 @@ func (s *Server) DisableWorkspaceAutoClose() {
 // HTTP surface.
 func (s *Server) Backend() *backend.Backend {
 	return s.backend
+}
+
+// SetBot attaches a Bot Coordinator service to the server, enabling all
+// /v1/bot/... endpoints and shutting the bot down cleanly on Server.Shutdown.
+func (s *Server) SetBot(b *bot.Service) {
+	s.botMu.Lock()
+	defer s.botMu.Unlock()
+	s.bot = b
+}
+
+// Bot returns the attached Bot Coordinator service, or nil when bot mode is off.
+func (s *Server) Bot() *bot.Service {
+	s.botMu.RLock()
+	defer s.botMu.RUnlock()
+	return s.bot
 }
 
 // DefaultServer returns a new [Server] with the default address.
@@ -321,6 +339,10 @@ func (s *Server) Close() error {
 // being a no-op with none left.
 func (s *Server) Shutdown(ctx context.Context) error {
 	defer func() { s.closeListener() }()
+	var botErr error
+	if b := s.Bot(); b != nil {
+		botErr = b.Close()
+	}
 	err := s.backend.ShutdownWorkspaces(ctx)
 	// With the workspaces gone no request has work left to do, and one
 	// blocked on its context, such as a running shell command, would
@@ -328,7 +350,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// abandoned. Cancelling only now keeps event streams open to deliver
 	// the teardown's final events.
 	s.cancelRequests()
-	return errors.Join(err, s.h.Shutdown(ctx))
+	return errors.Join(botErr, err, s.h.Shutdown(ctx))
 }
 
 // ReloadConfig re-reads the server and hosted workspace configs from disk.
