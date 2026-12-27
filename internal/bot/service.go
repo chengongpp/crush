@@ -820,7 +820,7 @@ func (s *Service) executeTurn(ctx context.Context, turn queuedTurn) error {
 			maxOutPtr = &v
 		}
 
-		resp, genErr := mdl.Model.Generate(ctx, fantasy.Call{
+		resp, genErr := generateViaStream(ctx, mdl.Model, fantasy.Call{
 			Prompt:          promptMsgs,
 			Tools:           fantasyTools,
 			MaxOutputTokens: maxOutPtr,
@@ -1352,7 +1352,7 @@ func (s *Service) computeSegmentCompaction(
 	promptMsgs = append(promptMsgs, fantasy.NewUserMessage(controlText))
 
 	maxToks := int64(min(8_192, max(2_048, budget.Shares.Summary*2)))
-	resp, err := mdl.Model.Generate(ctx, fantasy.Call{
+	resp, err := generateViaStream(ctx, mdl.Model, fantasy.Call{
 		Prompt:          promptMsgs,
 		MaxOutputTokens: &maxToks,
 	})
@@ -1834,7 +1834,7 @@ func (s *Service) runReadOnlyHelper(ctx context.Context, role, prompt string) (s
 	}
 	sys := "You are a concise read-only " + role + " helper sub-agent for Bot Coordinator. Answer strictly with evidence and clear judgments."
 	maxToks := int64(2_048)
-	resp, err := mdl.Model.Generate(ctx, fantasy.Call{
+	resp, err := generateViaStream(ctx, mdl.Model, fantasy.Call{
 		Prompt: fantasy.Prompt{
 			fantasy.NewSystemMessage(sys),
 			fantasy.NewUserMessage(prompt),
@@ -1845,6 +1845,218 @@ func (s *Service) runReadOnlyHelper(ctx context.Context, role, prompt string) (s
 		return "", err
 	}
 	return strings.TrimSpace(resp.Content.Text()), nil
+}
+
+// generateViaStream invokes model.Stream and aggregates all StreamParts into a
+// standard *fantasy.Response. Using Stream instead of non-streaming Generate is
+// required by Anthropic/Claude whenever max_tokens is large (avoids the
+// "Streaming is required for operations that may take longer than 10 minutes" error)
+// and keeps long-running coordinator steps responsive to cancellation.
+func generateViaStream(ctx context.Context, model fantasy.LanguageModel, call fantasy.Call) (*fantasy.Response, error) {
+	stream, err := model.Stream(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+
+	type reasoningBuf struct {
+		text strings.Builder
+		meta fantasy.ProviderMetadata
+	}
+	type toolInputBuf struct {
+		name  string
+		input strings.Builder
+	}
+
+	var content fantasy.ResponseContent
+	var warnings []fantasy.CallWarning
+	var usage fantasy.Usage
+	var finishReason fantasy.FinishReason
+	var respMeta fantasy.ProviderMetadata
+
+	activeText := make(map[string]*strings.Builder)
+	var activeTextOrder []string
+	activeReasoning := make(map[string]*reasoningBuf)
+	var activeReasoningOrder []string
+	activeTools := make(map[string]*toolInputBuf)
+	var activeToolOrder []string
+
+	mergeMeta := func(dst, src fantasy.ProviderMetadata) fantasy.ProviderMetadata {
+		if len(src) == 0 {
+			return dst
+		}
+		if dst == nil {
+			dst = make(fantasy.ProviderMetadata, len(src))
+		}
+		for k, v := range src {
+			dst[k] = v
+		}
+		return dst
+	}
+
+	for part := range stream {
+		switch part.Type {
+		case fantasy.StreamPartTypeWarnings:
+			warnings = append(warnings, part.Warnings...)
+
+		case fantasy.StreamPartTypeTextStart:
+			if _, ok := activeText[part.ID]; !ok {
+				activeText[part.ID] = &strings.Builder{}
+				activeTextOrder = append(activeTextOrder, part.ID)
+			}
+			if part.Delta != "" {
+				activeText[part.ID].WriteString(part.Delta)
+			}
+
+		case fantasy.StreamPartTypeTextDelta:
+			b, ok := activeText[part.ID]
+			if !ok {
+				b = &strings.Builder{}
+				activeText[part.ID] = b
+				activeTextOrder = append(activeTextOrder, part.ID)
+			}
+			b.WriteString(part.Delta)
+
+		case fantasy.StreamPartTypeTextEnd:
+			if b, ok := activeText[part.ID]; ok {
+				content = append(content, fantasy.TextContent{
+					Text:             b.String(),
+					ProviderMetadata: part.ProviderMetadata,
+				})
+				delete(activeText, part.ID)
+			}
+
+		case fantasy.StreamPartTypeReasoningStart:
+			rb, ok := activeReasoning[part.ID]
+			if !ok {
+				rb = &reasoningBuf{}
+				activeReasoning[part.ID] = rb
+				activeReasoningOrder = append(activeReasoningOrder, part.ID)
+			}
+			if part.Delta != "" {
+				rb.text.WriteString(part.Delta)
+			}
+			rb.meta = mergeMeta(rb.meta, part.ProviderMetadata)
+
+		case fantasy.StreamPartTypeReasoningDelta:
+			rb, ok := activeReasoning[part.ID]
+			if !ok {
+				rb = &reasoningBuf{}
+				activeReasoning[part.ID] = rb
+				activeReasoningOrder = append(activeReasoningOrder, part.ID)
+			}
+			rb.text.WriteString(part.Delta)
+			rb.meta = mergeMeta(rb.meta, part.ProviderMetadata)
+
+		case fantasy.StreamPartTypeReasoningEnd:
+			if rb, ok := activeReasoning[part.ID]; ok {
+				rb.meta = mergeMeta(rb.meta, part.ProviderMetadata)
+				content = append(content, fantasy.ReasoningContent{
+					Text:             rb.text.String(),
+					ProviderMetadata: rb.meta,
+				})
+				delete(activeReasoning, part.ID)
+			}
+
+		case fantasy.StreamPartTypeToolInputStart:
+			tb, ok := activeTools[part.ID]
+			if !ok {
+				tb = &toolInputBuf{name: part.ToolCallName}
+				activeTools[part.ID] = tb
+				activeToolOrder = append(activeToolOrder, part.ID)
+			} else if part.ToolCallName != "" {
+				tb.name = part.ToolCallName
+			}
+
+		case fantasy.StreamPartTypeToolInputDelta:
+			tb, ok := activeTools[part.ID]
+			if !ok {
+				tb = &toolInputBuf{name: part.ToolCallName}
+				activeTools[part.ID] = tb
+				activeToolOrder = append(activeToolOrder, part.ID)
+			}
+			tb.input.WriteString(part.Delta)
+
+		case fantasy.StreamPartTypeToolInputEnd:
+			// Complete tool call arrives via StreamPartTypeToolCall; keep buffer
+			// only as fallback if StreamPartTypeToolCall is never emitted.
+
+		case fantasy.StreamPartTypeToolCall:
+			input := part.ToolCallInput
+			name := part.ToolCallName
+			if tb, ok := activeTools[part.ID]; ok {
+				if input == "" {
+					input = tb.input.String()
+				}
+				if name == "" {
+					name = tb.name
+				}
+				delete(activeTools, part.ID)
+			}
+			content = append(content, fantasy.ToolCallContent{
+				ToolCallID:       part.ID,
+				ToolName:         name,
+				Input:            input,
+				ProviderExecuted: part.ProviderExecuted,
+				ProviderMetadata: part.ProviderMetadata,
+			})
+
+		case fantasy.StreamPartTypeSource:
+			content = append(content, fantasy.SourceContent{
+				SourceType:       part.SourceType,
+				ID:               part.ID,
+				URL:              part.URL,
+				Title:            part.Title,
+				ProviderMetadata: part.ProviderMetadata,
+			})
+
+		case fantasy.StreamPartTypeFinish:
+			usage = part.Usage
+			finishReason = part.FinishReason
+			respMeta = mergeMeta(respMeta, part.ProviderMetadata)
+
+		case fantasy.StreamPartTypeError:
+			if part.Error != nil {
+				return nil, part.Error
+			}
+			return nil, errors.New("stream error")
+		}
+	}
+
+	// Flush any unclosed buffers if a provider omitted explicit *End frames.
+	for _, id := range activeReasoningOrder {
+		if rb, ok := activeReasoning[id]; ok {
+			content = append(content, fantasy.ReasoningContent{
+				Text:             rb.text.String(),
+				ProviderMetadata: rb.meta,
+			})
+		}
+	}
+	for _, id := range activeTextOrder {
+		if b, ok := activeText[id]; ok {
+			content = append(content, fantasy.TextContent{Text: b.String()})
+		}
+	}
+	for _, id := range activeToolOrder {
+		if tb, ok := activeTools[id]; ok && tb.name != "" {
+			content = append(content, fantasy.ToolCallContent{
+				ToolCallID: id,
+				ToolName:   tb.name,
+				Input:      tb.input.String(),
+			})
+		}
+	}
+
+	if ctx.Err() != nil && len(content) == 0 {
+		return nil, ctx.Err()
+	}
+
+	return &fantasy.Response{
+		Content:          content,
+		FinishReason:     finishReason,
+		Usage:            usage,
+		Warnings:         warnings,
+		ProviderMetadata: respMeta,
+	}, nil
 }
 
 func (s *Service) listKnownProjects(ctx context.Context) []store.ProjectEntry {

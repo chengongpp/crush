@@ -27,16 +27,68 @@ type scriptedModel struct {
 
 func (m *scriptedModel) Provider() string { return "mock" }
 func (m *scriptedModel) Model() string    { return "mock-coordinator" }
-func (m *scriptedModel) Generate(_ context.Context, call fantasy.Call) (*fantasy.Response, error) {
+func (m *scriptedModel) Generate(_ context.Context, _ fantasy.Call) (*fantasy.Response, error) {
+	return nil, errors.New("non-streaming Generate must not be called by Bot (Anthropic requires Stream for large max_tokens)")
+}
+func (m *scriptedModel) Stream(_ context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
 	m.mu.Lock()
 	idx := len(m.calls)
 	m.calls = append(m.calls, call)
 	h := m.handler
 	m.mu.Unlock()
-	return h(idx, call)
-}
-func (m *scriptedModel) Stream(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
-	return nil, errors.New("stream unused in unit test")
+	resp, err := h(idx, call)
+	if err != nil {
+		return nil, err
+	}
+	return func(yield func(fantasy.StreamPart) bool) {
+		if resp == nil {
+			yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop})
+			return
+		}
+		for i, c := range resp.Content {
+			switch p := c.(type) {
+			case fantasy.ReasoningContent:
+				id := "r-" + string(rune('a'+i))
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningStart, ID: id}) {
+					return
+				}
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: id, Delta: p.Text, ProviderMetadata: p.ProviderMetadata}) {
+					return
+				}
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningEnd, ID: id}) {
+					return
+				}
+			case fantasy.TextContent:
+				id := "t-" + string(rune('a'+i))
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextStart, ID: id}) {
+					return
+				}
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: id, Delta: p.Text}) {
+					return
+				}
+				if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextEnd, ID: id, ProviderMetadata: p.ProviderMetadata}) {
+					return
+				}
+			case fantasy.ToolCallContent:
+				if !yield(fantasy.StreamPart{
+					Type:             fantasy.StreamPartTypeToolCall,
+					ID:               p.ToolCallID,
+					ToolCallName:     p.ToolName,
+					ToolCallInput:    p.Input,
+					ProviderExecuted: p.ProviderExecuted,
+					ProviderMetadata: p.ProviderMetadata,
+				}) {
+					return
+				}
+			}
+		}
+		yield(fantasy.StreamPart{
+			Type:             fantasy.StreamPartTypeFinish,
+			Usage:            resp.Usage,
+			FinishReason:     resp.FinishReason,
+			ProviderMetadata: resp.ProviderMetadata,
+		})
+	}, nil
 }
 func (m *scriptedModel) GenerateObject(context.Context, fantasy.ObjectCall) (*fantasy.ObjectResponse, error) {
 	return nil, errors.New("unused")
