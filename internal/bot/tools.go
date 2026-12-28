@@ -97,10 +97,38 @@ func (g *guardedCoordinatorTool) Run(ctx context.Context, call fantasy.ToolCall)
 
 // --- 1. send_to_user ---
 
+// stringList generates a clean JSON Schema (`{"type":"array","items":{"type":"string"}}`)
+// while gracefully accepting either a JSON array of strings or a single JSON string at runtime.
+type stringList []string
+
+func (l *stringList) UnmarshalJSON(data []byte) error {
+	var arr []string
+	if err := json.Unmarshal(data, &arr); err == nil {
+		var out []string
+		for _, item := range arr {
+			if t := strings.TrimSpace(item); t != "" {
+				out = append(out, t)
+			}
+		}
+		*l = out
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		if t := strings.TrimSpace(single); t != "" {
+			*l = []string{t}
+		} else {
+			*l = nil
+		}
+		return nil
+	}
+	return fmt.Errorf("content must be a string or an array of strings")
+}
+
 type sendToUserParams struct {
-	Content       json.RawMessage `json:"content" description:"Array of Markdown strings (each renders as one bubble), or a single string."`
-	QuoteQuestion string          `json:"quote_question,omitempty" description:"Optional question being replied to."`
-	EndTurn       bool            `json:"end_turn,omitempty" description:"Set true on the final reply to immediately terminate the current turn."`
+	Content       stringList `json:"content" description:"Array of Markdown strings to display to the user (each element renders as one message bubble)."`
+	QuoteQuestion string     `json:"quote_question,omitempty" description:"Optional question being replied to."`
+	EndTurn       bool       `json:"end_turn,omitempty" description:"Set true on the final reply to immediately terminate the current turn."`
 }
 
 func (s *Service) newSendToUserTool(ts *turnToolState) fantasy.AgentTool {
@@ -108,12 +136,11 @@ func (s *Service) newSendToUserTool(ts *turnToolState) fantasy.AgentTool {
 		"send_to_user",
 		"Deliver visible Markdown messages to the user. Users ONLY see what send_to_user delivers. Pass content as an array of Markdown strings (even for one bubble). Set end_turn=true only when all work for this turn is complete.",
 		func(ctx context.Context, params sendToUserParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			bubbles, err := parseStringOrSlice(params.Content)
-			if err != nil || len(bubbles) == 0 {
-				return fantasy.NewTextErrorResponse("send_to_user requires non-empty content (string or array of strings)"), nil
+			bubbles := []string(params.Content)
+			if len(bubbles) == 0 {
+				return fantasy.NewTextErrorResponse("send_to_user requires non-empty content (array of Markdown strings)"), nil
 			}
 			now := time.Now().UnixMilli()
-			joined := strings.Join(bubbles, "\n\n")
 			msgID := "msg-" + uuid.NewString()[:8]
 			if ts != nil {
 				ts.deliveredBubbles = append(ts.deliveredBubbles, bubbles...)
@@ -137,48 +164,48 @@ func (s *Service) newSendToUserTool(ts *turnToolState) fantasy.AgentTool {
 				"bubbles":    len(bubbles),
 				"end_turn":   params.EndTurn,
 			}
-			_ = joined
 			return jsonToolResponse(resp), nil
 		},
 	)
 }
 
-func parseStringOrSlice(raw json.RawMessage) ([]string, error) {
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("empty content")
-	}
-	var arr []string
-	if err := json.Unmarshal(raw, &arr); err == nil {
-		var out []string
-		for _, item := range arr {
-			if t := strings.TrimSpace(item); t != "" {
-				out = append(out, t)
-			}
-		}
-		return out, nil
-	}
-	var single string
-	if err := json.Unmarshal(raw, &single); err == nil {
-		if t := strings.TrimSpace(single); t != "" {
-			return []string{t}, nil
-		}
-		return nil, nil
-	}
-	return nil, fmt.Errorf("content must be string or string array")
-}
-
 // --- 2. Assignment Lifecycle Tools ---
 
+// doneWhenArg generates a clean JSON Schema for typed completion check objects
+// while also accepting plain string criteria at runtime.
+type doneWhenArg struct {
+	Text string   `json:"text,omitempty" description:"Plain completion criterion text."`
+	Kind string   `json:"kind,omitempty" description:"Optional automated file check kind: file_exists, contains, not_contains, or heading."`
+	File string   `json:"file,omitempty" description:"Target file path relative to workspace for automated checks."`
+	All  []string `json:"all,omitempty" description:"Substrings/headings that must all match."`
+	Any  []string `json:"any,omitempty" description:"Substrings/headings where at least one must match."`
+}
+
+func (d *doneWhenArg) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		d.Text = strings.TrimSpace(s)
+		return nil
+	}
+	type alias doneWhenArg
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*d = doneWhenArg(a)
+	return nil
+}
+
 type assignmentCreateParams struct {
-	Title     string            `json:"title" description:"Short, stable noun-phrase label (2-6 words) naming the deliverable."`
-	Content   string            `json:"content" description:"Self-contained task brief in the user's language."`
-	DoneWhen  []json.RawMessage `json:"done_when,omitempty" description:"Completion criteria: strings or typed check objects {kind, file, all?, any?}."`
-	UserWords string            `json:"user_words,omitempty" description:"Verbatim user request words."`
-	Project   string            `json:"project,omitempty" description:"Absolute workspace directory from project_list."`
-	Space     string            `json:"space,omitempty" description:"Space ID (from bot_task_space_list or bot_task_space_create)."`
-	Worktree  bool              `json:"worktree,omitempty" description:"Create an isolated git worktree under .worktrees/ when modifying tracked code."`
-	TakesOver string            `json:"takes_over,omitempty" description:"Existing open task session_id to supersede."`
-	ReviewOf  string            `json:"review_of,omitempty" description:"Task session_id to independently verify (requires verdict_gate)."`
+	Title     string        `json:"title" description:"Short, stable noun-phrase label (2-6 words) naming the deliverable."`
+	Content   string        `json:"content" description:"Self-contained task brief in the user's language."`
+	DoneWhen  []doneWhenArg `json:"done_when,omitempty" description:"Completion criteria: list of {text} or typed check objects {kind, file, all?, any?} (plain strings also accepted)."`
+	UserWords string        `json:"user_words,omitempty" description:"Verbatim user request words."`
+	Project   string        `json:"project,omitempty" description:"Absolute workspace directory from project_list."`
+	Space     string        `json:"space,omitempty" description:"Space ID (from bot_task_space_list or bot_task_space_create)."`
+	Worktree  bool          `json:"worktree,omitempty" description:"Create an isolated git worktree under .worktrees/ when modifying tracked code."`
+	TakesOver string        `json:"takes_over,omitempty" description:"Existing open task session_id to supersede."`
+	ReviewOf  string        `json:"review_of,omitempty" description:"Task session_id to independently verify (requires verdict_gate)."`
 }
 
 func (s *Service) newAssignmentCreateTool(ts *turnToolState) fantasy.AgentTool {
@@ -186,7 +213,7 @@ func (s *Service) newAssignmentCreateTool(ts *turnToolState) fantasy.AgentTool {
 		"assignment_create",
 		"Dispatch a delegated execution task to an independent Crush session. Put every task into a space. Tasks run asynchronously and report back via <task-report>.",
 		func(ctx context.Context, params assignmentCreateParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			doneWhen := parseDoneWhenItems(params.DoneWhen)
+			doneWhen := parseDoneWhenArgs(params.DoneWhen)
 			userWords := params.UserWords
 			if userWords == "" && ts != nil {
 				userWords = ts.currentUserWords
@@ -218,18 +245,19 @@ func (s *Service) newAssignmentCreateTool(ts *turnToolState) fantasy.AgentTool {
 	)
 }
 
-func parseDoneWhenItems(raw []json.RawMessage) []store.DoneWhenItem {
+func parseDoneWhenArgs(args []doneWhenArg) []store.DoneWhenItem {
 	var out []store.DoneWhenItem
-	for _, r := range raw {
-		var s string
-		if json.Unmarshal(r, &s) == nil && strings.TrimSpace(s) != "" {
-			out = append(out, store.DoneWhenItem{Text: strings.TrimSpace(s)})
+	for _, a := range args {
+		if strings.TrimSpace(a.Text) == "" && strings.TrimSpace(a.Kind) == "" {
 			continue
 		}
-		var item store.DoneWhenItem
-		if json.Unmarshal(r, &item) == nil && (item.Text != "" || item.Kind != "") {
-			out = append(out, item)
-		}
+		out = append(out, store.DoneWhenItem{
+			Text: strings.TrimSpace(a.Text),
+			Kind: strings.TrimSpace(a.Kind),
+			File: strings.TrimSpace(a.File),
+			All:  a.All,
+			Any:  a.Any,
+		})
 	}
 	return out
 }
